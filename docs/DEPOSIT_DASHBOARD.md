@@ -31,7 +31,17 @@ provider or generate an address. Responses use `Cache-Control: no-store`.
 
 The original deposit-address and history tools remain behind **Add funds**.
 Opening this dialog makes read-only requests; address generation still requires
-the existing explicit form submission. Escape, backdrop/close buttons and focus
+an explicit click on **Get deposit address**. The dashboard no longer asks for
+phone, country, state, city or address again. The backend retrieves those fields
+from the authenticated business's saved registration, normalizes its stored
+E.164 phone to the provider's international digits format, and ignores dashboard
+request-body profile fields or business IDs. It never substitutes another
+cardholder's profile. Existing provider accounts and deposit addresses are reused.
+If a legacy account has no provider account and its saved profile is incomplete,
+creation stops with a support message instead of inventing data or repeating
+the personal-information form. Partner API profile fields remain supported for
+backward compatibility; omitted fields fall back to that business's registration.
+Escape, backdrop/close buttons and focus
 return are supported. “View All” buttons open their actual destination pages;
 API Usage is now a valid internal navigation destination without adding a
 sidebar item.
