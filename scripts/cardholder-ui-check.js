@@ -14,7 +14,7 @@ async function checkDashboard(source, html, countryMode = 'success') {
  let resolveCountries;
  const countriesPending = new Promise(resolve=>{resolveCountries=resolve;});
  const sandbox = {
-  $:selector=>nodes.get(selector)||null, $$:()=>[], initShell:()=>()=>{},
+  $:selector=>nodes.get(selector)||null, $$:()=>[], initShell:()=>()=>{}, document:{addEventListener(){}},
   api:async path=>{
    if(path==='/api/auth/countries'){
     if(countryMode==='failure')throw new Error('Network unavailable');
@@ -28,6 +28,7 @@ async function checkDashboard(source, html, countryMode = 'success') {
  };
  vm.createContext(sandbox);
  vm.runInContext(fs.readFileSync('views/subscription.js','utf8'),sandbox);
+ vm.runInContext(fs.readFileSync('views/deposit.js','utf8'),sandbox);
  vm.runInContext(source,sandbox);
  const click=nodes.get('#createCardholderBtn').handlers.click;
  assert.equal(typeof click,'function','Cardholder click handler must be registered');
