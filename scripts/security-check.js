@@ -80,6 +80,20 @@ async function register(name) { const c = new Client(); const data = await regis
 
  console.log('--- admin approves businesses');
  for (const t of [A, B]) { r = await admin.patch(`/api/admin/businesses/${t.bizId}`, { status: 'active' }); check('admin approves business', r.status === 200 && r.data.business.status === 'active'); }
+ r = await A.c.get('/api/auth/countries'); check('incorporation country selector includes Haiti and its calling code', r.status === 200 && r.data.countries.some(c => c.code === 'HT' && c.callingCode === '509'));
+ r = await B.c.post('/api/keys', { label: 'blocked production key', environment: 'production' }); check('unverified business cannot create production key', r.status === 403 && /verification/i.test(r.data.error || ''));
+ r = await A.c.get('/api/business/verification'); check('business starts without verification', r.status === 200 && r.data.verification === null);
+ const verificationPdf = Buffer.from('%PDF-1.4\n% security test certificate\n%%EOF\n').toString('base64');
+ r = await B.c.post('/api/business/verification', { businessName: 'Bravo Incorporated', countryOfIncorporation: 'HT', websiteUrl: 'https://bravo.example', founderFullName: 'Bravo Founder', founderEmail: 'founder@bravo.example', certificate: { name: 'fake.pdf', base64: Buffer.from('not a PDF document').toString('base64') } }); check('rejects certificate with mismatched file contents', r.status === 400);
+ r = await B.c.post('/api/business/verification', { businessName: 'Bravo Incorporated', countryOfIncorporation: 'HT', websiteUrl: 'https://bravo.example', founderFullName: 'Bravo Founder', founderEmail: 'founder@bravo.example', certificate: { name: 'oversize.pdf', base64: Buffer.alloc(1048577, 65).toString('base64') } }); check('rejects certificate larger than 1MB', r.status === 400);
+ r = await A.c.post('/api/business/verification', { businessName: 'Alpha Incorporated', countryOfIncorporation: 'HT', websiteUrl: 'https://alpha.example', founderFullName: 'Alpha Founder', founderEmail: 'founder@alpha.example', certificate: { name: 'certificate.pdf', base64: verificationPdf } }); check('business submits incorporation verification', r.status === 201 && r.data.verification.status === 'pending');
+ r = await A.c.get('/api/business/verification'); check('business verification endpoint omits document bytes', r.status === 200 && r.data.verification.status === 'pending' && !Object.prototype.hasOwnProperty.call(r.data.verification, 'certificate_data'));
+ r = await A.c.get('/api/admin/businesses/' + A.bizId + '/verification-document'); check('business cannot access admin certificate download', r.status === 403);
+ r = await admin.get('/api/admin/businesses'); const alphaReview = r.data.businesses.find(b => b.id === A.bizId); check('admin sees submitted verification details', r.status === 200 && alphaReview && alphaReview.verification_status === 'pending' && alphaReview.certificate_name === 'certificate.pdf' && alphaReview.country_of_incorporation === 'HT');
+ r = await admin.get('/api/admin/businesses/' + A.bizId + '/verification-document'); check('admin can download private certificate', r.status === 200);
+ r = await admin.patch('/api/admin/businesses/' + A.bizId + '/verification', { status: 'approved' }); check('admin approval verifies business and activates pending account', r.status === 200 && r.data.verification.status === 'approved');
+ r = await A.c.get('/api/business/verification'); check('approved verification unlocks API keys page', r.status === 200 && r.data.verification.status === 'approved');
+
  r = await admin.patch('/api/admin/businesses/not-a-uuid', { status: 'active' }); check('bad business id -> 404', r.status === 404);
  r = await admin.patch(`/api/admin/businesses/${A.bizId}`, { status: 'hacked' }); check('invalid status rejected', r.status === 400);
  const keys = {};
@@ -124,6 +138,7 @@ async function register(name) { const c = new Client(); const data = await regis
  x = await q('zytrelix_tenant', A.bizId, `INSERT INTO cards(business_id,provider_card_id) VALUES($1,'evil')`, [B.bizId]); check("RLS: tenant A cannot insert rows into B's tenant", /row-level security/i.test(x.error || ''), JSON.stringify(x));
  x = await q('zytrelix_tenant', A.bizId, 'SELECT password_hash FROM users'); check('privileges: tenant cannot read password hashes', /permission denied/i.test(x.error || ''), JSON.stringify(x));
  x = await q('zytrelix_tenant', A.bizId, 'SELECT key_hash FROM api_keys'); check('privileges: tenant cannot read API key hashes', /permission denied/i.test(x.error || ''), JSON.stringify(x));
+  x = await q('zytrelix_tenant', A.bizId, 'SELECT certificate_data FROM business_verifications'); check('privileges: tenant cannot read private business certificates', /permission denied/i.test(x.error || ''), JSON.stringify(x));
  x = await q('zytrelix_tenant', A.bizId, 'SELECT * FROM audit_logs'); check('privileges: tenant cannot read audit logs', /permission denied/i.test(x.error || ''), JSON.stringify(x));
  x = await q('zytrelix_tenant', A.bizId, 'UPDATE businesses SET status=$1', ['active']); check('privileges: tenant cannot modify businesses', /permission denied/i.test(x.error || ''), JSON.stringify(x));
  x = await q('zytrelix_tenant', A.bizId, 'UPDATE subscriptions SET plan=$1', ['enterprise']); check('privileges: tenant cannot modify subscription', /permission denied/i.test(x.error || ''), JSON.stringify(x));
