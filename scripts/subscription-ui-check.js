@@ -25,6 +25,7 @@ async function run(){
   visited.push(url);return {ok:true,status:200,json:async()=>data};
  };
  evaluate(fs.readFileSync('views/subscription.js','utf8'));
+ evaluate(fs.readFileSync('views/deposit.js','utf8'));
  evaluate(fs.readFileSync('views/dashboard.js','utf8'));
  const $=s=>w.document.querySelector(s);
  // Subscription is not nested within the hidden legacy docs page.

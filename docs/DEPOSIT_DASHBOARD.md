@@ -1,0 +1,55 @@
+# Deposit dashboard
+
+The Deposit navigation now shows Total Balance, Total Cards, Total Transactions,
+Total Spent, Balance Overview, Balance by Currency, Recent Transactions, Your
+Cards, Subscription and API Usage.
+
+`GET /api/deposit-overview` requires a business session and runs read-only queries
+in the authenticated business's tenant context. It does not contact the card
+provider or generate an address. Responses use `Cache-Control: no-store`.
+
+## Metric definitions
+
+- Balance is the sum of the account's USD ledger, including outstanding holds.
+- Balance change compares the current balance with the balance at the start of
+  the current UTC calendar month. A zero opening balance with a positive current
+  balance shows “New balance this month” instead of an invented percentage.
+- Total Cards includes all account cards; the active count is shown separately.
+- Total Transactions counts recorded card transactions plus confirmed deposits
+  and subscription ledger charges during the current UTC calendar month.
+- Total Spent means **settled USD wallet outflows** for card funding and
+  subscriptions. Pending holds and failed operations are excluded. It is not a
+  claim about merchant purchases, which are not stored in this app's ledger.
+- Currency distribution reflects the USD-only wallet. USDT deposits credit USD;
+  separate USDT, BTC and other holdings are not supported or fabricated.
+- API usage counts this UTC calendar month's recorded authenticated requests.
+  There is no configured monthly request quota, so no monthly “percent used”
+  is invented. The displayed 120 requests/minute per-IP limit uses the same
+  constant as the actual partner-API rate limiter.
+- The subscription card uses the active plan and server-owned monthly price,
+  not a hardcoded “No Plan” placeholder for subscribed accounts.
+
+The original deposit-address and history tools remain behind **Add funds**.
+Opening this dialog makes read-only requests; address generation still requires
+the existing explicit form submission. Escape, backdrop/close buttons and focus
+return are supported. “View All” buttons open their actual destination pages;
+API Usage is now a valid internal navigation destination without adding a
+sidebar item.
+
+The dashboard Transactions page uses the same feed of card transactions,
+confirmed wallet deposits and subscription charges as Recent Transactions, so
+“View All” does not omit wallet entries displayed on the overview.
+
+## Validation
+
+```sh
+npm run check
+npm run test:deposit-ui
+npm run test:subscription-ui
+node scripts/cardholder-ui-check.js
+TEST_DATABASE_URL=postgresql://localhost/zy_deposit_test npm run test:deposit
+```
+
+The integration test refuses non-local databases or a database name not ending
+in `_deposit_test`; use a disposable test database. DOM checks use jsdom and
+mocked network responses, not a production browser session.

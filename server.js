@@ -13,6 +13,7 @@ const { pool, scoped, UUID_RE } = require('./lib/db');
 const { providerRequest, redactProvider, P, configured: providerConfigured, PROVIDER_MODE: providerModeFn } = require('./lib/provider');
 const F = require('./lib/finance');
 const S = require('./lib/subscriptions');
+const { depositOverview, PARTNER_RATE_LIMIT, ACTIVITY_SQL } = require('./lib/deposit-overview');
 const { financeSchema, financeTenantRows, financeSecurityGrants } = require('./lib/schema');
 const registerWallet = require('./routes/wallet');
 const partnerRouter = require('./routes/partner');
@@ -38,7 +39,7 @@ app.use(cors({ origin: (origin, cb) => !origin || origins.includes(origin) ? cb(
 app.use(express.json({ limit: '12mb' }));
 app.use('/api/', (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 app.use('/api/', rateLimit({ windowMs: 60_000, limit: 90, standardHeaders: true, legacyHeaders: false, skip: req => req.path.startsWith('/webhooks/') }));
-app.use('/v1/', rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: true, legacyHeaders: false }));
+app.use('/v1/', rateLimit({ windowMs: PARTNER_RATE_LIMIT.windowSeconds*1000, limit: PARTNER_RATE_LIMIT.requests, standardHeaders: true, legacyHeaders: false }));
 const authLimiter = rateLimit({ windowMs: 15 * 60_000, limit: Number(process.env.AUTH_RATE_LIMIT || 15), standardHeaders: true, legacyHeaders: false, message: { error: 'Too many attempts. Try again later.' } });
 const verificationSubmitLimiter = rateLimit({ windowMs: 60 * 60_000, limit: 10, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many verification submissions. Try again later.' } });
 // Only public, non-sensitive assets are served statically. Dashboard code lives in views/ behind role checks.
@@ -278,7 +279,7 @@ app.get(['/', '/login'], pageSession, (req, res) => { res.set('Cache-Control', '
 app.get('/admin', pageSession, guardPage('admin'), sendView('admin.html'));
 app.get('/admin/assets/:file', pageSession, guardPage('admin'), (req, res) => { const f = { 'admin.js': 'admin.js' }[req.params.file]; if (!f) return res.status(404).end(); res.sendFile(path.join(__dirname, 'views', f)); });
 app.get('/dashboard', pageSession, guardPage('business'), sendView('dashboard.html'));
-app.get('/dashboard/assets/:file', pageSession, guardPage('business'), (req, res) => { const f = { 'dashboard.js': 'dashboard.js', 'subscription.js':'subscription.js' }[req.params.file]; if (!f) return res.status(404).end(); res.sendFile(path.join(__dirname, 'views', f)); });
+app.get('/dashboard/assets/:file', pageSession, guardPage('business'), (req, res) => { const f = { 'dashboard.js': 'dashboard.js', 'subscription.js':'subscription.js', 'deposit.js':'deposit.js' }[req.params.file]; if (!f) return res.status(404).end(); res.sendFile(path.join(__dirname, 'views', f)); });
 
 // ---------- public / auth ----------
 app.get('/api/health', (_req,res) => res.json({ ok: true, service: 'Zytrelix API Hub' }));
@@ -460,8 +461,9 @@ app.post('/api/customers/:id/kyc', biz, requireActiveBusiness, asyncRoute(async(
 
 const walletRouter = express.Router(); registerWallet(walletRouter, req => req.auth.businessId, { auditEvent }, '');
 app.use('/api/wallet', biz, walletRouter);
+app.get('/api/deposit-overview', biz, asyncRoute(async(req,res)=>{res.set('Cache-Control','no-store').json(await depositOverview(req.auth.businessId));}));
 app.get('/api/cards', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query('SELECT c.id,e.public_id AS customer_id,c.cardholder_name,c.last_four,c.brand,c.status,c.provider_balance AS balance,c.currency,c.created_at FROM cards c LEFT JOIN end_users e ON e.id=c.end_user_id WHERE c.business_id=$1 ORDER BY c.created_at DESC LIMIT 100',[req.auth.businessId]));res.json({cards:q.rows});}));
-app.get('/api/transactions', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query('SELECT id,provider_reference,type,amount,currency,status,created_at FROM transactions WHERE business_id=$1 ORDER BY created_at DESC LIMIT 100',[req.auth.businessId]));res.json({transactions:q.rows});}));
+app.get('/api/transactions', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query('SELECT * FROM ('+ACTIVITY_SQL+') a ORDER BY created_at DESC,id DESC LIMIT 100',[req.auth.businessId]));res.json({transactions:q.rows});}));
 app.get('/api/activity', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query('SELECT method,path,status_code,duration_ms,created_at FROM api_usage WHERE business_id=$1 ORDER BY created_at DESC LIMIT 100',[req.auth.businessId]));res.json({activity:q.rows});}));
 app.get('/api/subscription', biz, asyncRoute(async(req,res)=>{
  const result=await tenantDb(req,async c=>{
