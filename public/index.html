@@ -32,8 +32,8 @@
         <section class="form-section" aria-labelledby="contactHeading">
           <div class="section-heading"><span class="section-number">02</span><div><h2 id="contactHeading">Contact Information</h2><p>Use contact details where we can reach you.</p></div></div>
           <div class="field-grid">
-            <label>Country *<select id="countrySelect" name="country" required autocomplete="country-name"><option value="">Select country</option></select></label>
-            <label>Mobile Number *<input name="mobileNumber" type="tel" required autocomplete="tel-national" inputmode="numeric" placeholder="e.g. 2348034567890" pattern="[1-9][0-9]{7,14}" maxlength="15" title="Enter 8–15 digits in international format, without +, spaces or symbols."><small>International format without +, spaces or symbols.</small></label>
+            <label>Country *<select id="countrySelect" name="country" required autocomplete="country-name" aria-describedby="countryHelp" disabled><option value="">Loading countries…</option></select><small id="countryHelp">Choose your country to show its international calling code.</small></label>
+            <label>Mobile Number *<span class="phone-input-wrap"><span id="phoneDialCode" class="phone-dial-code" aria-label="Selected country calling code">+—</span><input name="mobileNumber" type="tel" required autocomplete="tel-national" inputmode="tel" placeholder="e.g. 3456 7890" maxlength="40" aria-describedby="phoneHelp"></span><small id="phoneHelp">Enter your number without the country code; it will be added automatically.</small></label>
             <label class="field-span-2">Email Address *<input name="email" type="email" required autocomplete="email" placeholder="you@example.com" maxlength="254"></label>
           </div>
         </section>
@@ -54,12 +54,10 @@
           </div>
         </section>
         <section class="form-section security-section" aria-labelledby="checkHeading">
-          <div class="section-heading"><span class="section-number">05</span><div><h2 id="checkHeading">Security Check</h2><p>Answer this question to confirm the registration.</p></div></div>
-          <div class="field-grid">
-            <label class="field-span-2">What is 15 + 3? *<input name="securityAnswer" type="number" required min="0" max="100" step="1" inputmode="numeric" autocomplete="off" placeholder="Enter your answer"></label>
-          </div>
+          <div class="section-heading"><span class="section-number">05</span><div><h2 id="checkHeading">Security Check</h2><p>Complete the verification before creating your account.</p></div></div>
+          <div id="securityQuestion" class="security-question" role="status" aria-live="polite">Loading a new question…</div><label class="field-span-2">Your answer *<input id="securityAnswer" name="securityAnswer" type="number" required inputmode="numeric" min="0" max="100" step="1" autocomplete="off" placeholder="Enter your answer"></label><input type="hidden" name="challengeId" id="signupChallengeId"><p id="challengeStatus" class="security-status" role="status" aria-live="polite">A new question is generated each time you open registration.</p>
         </section>
-        <button class="btn primary full" type="submit">Create account</button>
+        <button id="registerSubmit" class="btn primary full" type="submit" disabled>Create account</button>
       </form>
       <p class="auth-switch"><span id="authSwitchText">New to Zytrelix?</span> <button id="authSwitch" class="link-button" type="button">Create an account</button></p>
       <p class="auth-foot">Business registrations require platform approval before API access.</p>

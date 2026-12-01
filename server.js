@@ -7,6 +7,7 @@ const path = require('path');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const { getCountries, getCountryCallingCode, parsePhoneNumberFromString } = require('libphonenumber-js/max');
 const { pool, scoped, UUID_RE } = require('./lib/db');
 const { providerRequest, redactProvider, P, configured: providerConfigured, PROVIDER_MODE: providerModeFn } = require('./lib/provider');
 const F = require('./lib/finance');
@@ -22,6 +23,8 @@ const PROVIDER_KEY = process.env.ZIIROPAY_PUBLIC_KEY; // read via lib/provider; 
 const PROVIDER_MODE = process.env.ZIIROPAY_MODE || 'sandbox';
 const COOKIE_NAME = 'zy_session';
 const SESSION_HOURS = 12;
+const SUPPORTED_PHONE_COUNTRIES = new Set(getCountries());
+const COUNTRY_NAMES = new Intl.DisplayNames(['en'], { type: 'region' });
 const PLANS = ['free', 'starter', 'growth', 'enterprise'];
 const SUBSCRIPTION_STATUSES = ['active', 'paused', 'cancelled'];
 
@@ -39,6 +42,8 @@ const authLimiter = rateLimit({ windowMs: 15 * 60_000, limit: Number(process.env
 app.use(express.static(path.join(__dirname, 'public'), { index: false }));
 
 const schema = `
+CREATE TABLE IF NOT EXISTS signup_challenges (id TEXT PRIMARY KEY, answer SMALLINT NOT NULL, expires_at TIMESTAMPTZ NOT NULL);
+CREATE INDEX IF NOT EXISTS signup_challenges_expires_at_idx ON signup_challenges(expires_at);
 CREATE TABLE IF NOT EXISTS businesses (
  id UUID PRIMARY KEY DEFAULT gen_random_uuid(), name TEXT NOT NULL, email TEXT NOT NULL UNIQUE,
  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','active','suspended')),
@@ -257,13 +262,32 @@ app.get('/dashboard/assets/:file', pageSession, guardPage('business'), (req, res
 
 // ---------- public / auth ----------
 app.get('/api/health', (_req,res) => res.json({ ok: true, service: 'Zytrelix API Hub' }));
+const signupChallengeLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 30, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many security questions. Try again later.' } });
+app.get('/api/auth/challenge', signupChallengeLimiter, asyncRoute(async (_req,res) => {
+  const first = crypto.randomInt(10, 51);
+  const second = crypto.randomInt(10, 51);
+  const challengeId = crypto.randomBytes(24).toString('hex');
+  await pool.query('DELETE FROM signup_challenges WHERE expires_at <= NOW()');
+  await pool.query("INSERT INTO signup_challenges(id, answer, expires_at) VALUES($1,$2,NOW() + INTERVAL '5 minutes')", [challengeId, first + second]);
+  res.set('Cache-Control', 'no-store');
+  res.json({ challengeId, question: 'What is ' + first + ' + ' + second + '?' });
+}));
+app.get('/api/auth/countries', (_req,res) => {
+  const countries = getCountries().map(code => ({ code, name: COUNTRY_NAMES.of(code) || code, callingCode: getCountryCallingCode(code) }))
+    .sort((a,b) => a.name.localeCompare(b.name, 'en'));
+  res.set('Cache-Control', 'public, max-age=86400');
+  res.json({ countries });
+});
 app.post('/api/auth/register', authLimiter, asyncRoute(async (req,res) => {
   const firstName = String(req.body.firstName || '').trim();
   const lastName = String(req.body.lastName || '').trim();
   const username = String(req.body.username || '').trim().toLowerCase();
   const dateOfBirth = String(req.body.dateOfBirth || '').trim();
   const country = String(req.body.country || '').trim().toUpperCase();
-  const mobileNumber = String(req.body.mobileNumber || '').trim();
+  const mobileInput = String(req.body.mobileNumber || '').trim();
+  const parsedPhone = mobileInput.length <= 40 && SUPPORTED_PHONE_COUNTRIES.has(country)
+    ? parsePhoneNumberFromString(mobileInput, country) : undefined;
+  const mobileNumber = parsedPhone && parsedPhone.isValid() && parsedPhone.country === country ? parsedPhone.number : '';
   const email = String(req.body.email || '').toLowerCase().trim();
   const residentialAddress = String(req.body.residentialAddress || '').trim();
   const city = String(req.body.city || '').trim();
@@ -271,7 +295,6 @@ app.post('/api/auth/register', authLimiter, asyncRoute(async (req,res) => {
   const postalCode = String(req.body.postalCode || '').trim();
   const password = String(req.body.password || '');
   const name = [firstName, lastName].join(' ');
-  // The form intentionally has no business-name field; use the unique username for the workspace label.
   const businessName = username;
   const isValidBirthDate = value => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value > new Date().toISOString().slice(0,10)) return false;
@@ -281,13 +304,19 @@ app.post('/api/auth/register', authLimiter, asyncRoute(async (req,res) => {
   const valid = firstName && !/\s/.test(firstName) && firstName.length <= 80 &&
     lastName && !/\s/.test(lastName) && lastName.length <= 80 &&
     /^[a-z0-9_-]{3,30}$/.test(username) && isValidBirthDate(dateOfBirth) &&
-    /^[A-Z]{2}$/.test(country) && /^[1-9]\d{7,14}$/.test(mobileNumber) &&
+    SUPPORTED_PHONE_COUNTRIES.has(country) && mobileInput.length <= 40 && mobileNumber &&
     /^\S+@\S+\.\S+$/.test(email) && email.length <= 254 &&
     residentialAddress.length > 0 && residentialAddress.length <= 200 &&
     city.length > 0 && city.length <= 100 && stateRegion.length > 0 && stateRegion.length <= 100 &&
     postalCode.length > 0 && postalCode.length <= 24 && password.length >= 12;
-  if (!valid) return res.status(400).json({ error: 'Check the required registration fields. Passwords must be at least 12 characters.' });
-  if (String(req.body.securityAnswer || '').trim() !== '18') return res.status(400).json({ error: 'The security-check answer is incorrect.' });
+  if (!valid) return res.status(400).json({ error: 'Check the required registration fields. Passwords must be at least 12 characters, and the phone number must match the selected country.' });
+  const challengeId = String(req.body.challengeId || '').trim();
+  const securityAnswer = String(req.body.securityAnswer || '').trim();
+  const challengeResult = await pool.query('DELETE FROM signup_challenges WHERE id=$1 RETURNING answer, expires_at', [challengeId]);
+  const challenge = challengeResult.rows[0];
+  if (!challenge || new Date(challenge.expires_at).getTime() <= Date.now() || !/^\d{1,3}$/.test(securityAnswer) || Number(securityAnswer) !== Number(challenge.answer)) {
+    return res.status(400).json({ error: 'The security question expired or the answer was incorrect. Please try again.' });
+  }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');

@@ -56,6 +56,8 @@ ZIIROPAY_MODE=sandbox
 ZIIROPAY_BASE_URL=https://www.ziiropay.com/api
 ```
 
+Signup uses a newly generated addition question each time the registration form opens. The answer is held and checked by the server; each challenge expires after five minutes and can be used only once. This is a basic anti-spam check, not a full CAPTCHA, so automated clients can solve the arithmetic.
+
 Do not commit `.env`. Do not put ZiiroPay credentials in `public/`, browser JavaScript, GitHub source, or screenshots. Use Railway Variables.
 
 ## Local development
@@ -69,6 +71,8 @@ npm start
 ```
 
 Open `http://localhost:3000`.
+
+The end-to-end security and finance checks request and solve a fresh server-issued addition challenge for each test registration. No external CAPTCHA keys are needed.
 
 ## Partner API
 

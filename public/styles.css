@@ -21,3 +21,5 @@
 .form-stack .field-grid small{font-size:10px;font-weight:500;color:#8491a3;line-height:1.35}
 .security-section{background:#f8fbff}
 @media(max-width:620px){.auth-shell.register-mode{padding:22px 12px 30px}.auth-shell.register-mode .auth-card{padding:24px 17px}.field-grid{grid-template-columns:minmax(0,1fr);gap:13px}.field-grid .field-span-2{grid-column:auto}.form-section{padding:15px}}
+
+.phone-input-wrap{display:flex;align-items:stretch;width:100%}.phone-dial-code{min-width:62px;display:flex;align-items:center;justify-content:center;padding:0 10px;border:1px solid #d9e1ec;border-right:0;border-radius:9px 0 0 9px;background:#f5f8fc;color:#32435c;font-size:13px;font-weight:700}.phone-input-wrap input{min-width:0;border-radius:0 9px 9px 0!important}.security-question{min-height:66px;display:flex;align-items:center;overflow-x:auto}.security-status{margin:8px 0 0;color:#63738a;font-size:11px}.security-status.error{color:#b42318}.btn:disabled{opacity:.55;cursor:not-allowed}
