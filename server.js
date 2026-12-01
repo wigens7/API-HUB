@@ -373,6 +373,7 @@ app.get('/api/auth/me', requireAuth, asyncRoute(async (req,res) => {
 
 // ---------- business dashboard API (own tenant only, enforced again by row-level security) ----------
 const biz = [requireAuth, requireBusiness];
+const requireActiveBusiness = asyncRoute(async(req,res,next)=>{const q=await tenantDb(req,c=>c.query('SELECT status FROM businesses WHERE id=$1',[req.auth.businessId]));if(!q.rowCount||q.rows[0].status!=='active')return res.status(403).json({error:'Your business must be approved before onboarding cardholders.'});next();});
 app.get('/api/dashboard', biz, asyncRoute(async (req,res) => {
  const id = req.auth.businessId;
  const r = await tenantDb(req, async c => { const [b,keys,kyc,cards,tx,usage,sub] = await Promise.all([c.query('SELECT name,status FROM businesses WHERE id=$1',[id]),c.query('SELECT COUNT(*)::int AS total FROM api_keys WHERE business_id=$1 AND revoked_at IS NULL',[id]),c.query('SELECT COUNT(*)::int AS total,COUNT(*) FILTER (WHERE status ILIKE $2)::int AS approved FROM kyc_submissions WHERE business_id=$1',[id,'%approved%']),c.query('SELECT COUNT(*)::int AS total FROM cards WHERE business_id=$1',[id]),c.query('SELECT COUNT(*)::int AS total FROM transactions WHERE business_id=$1',[id]),c.query("SELECT COUNT(*)::int AS total FROM api_usage WHERE business_id=$1 AND created_at > NOW()-INTERVAL '30 days'",[id]),c.query('SELECT plan,status FROM subscriptions WHERE business_id=$1',[id])]); return { b, keys, kyc, cards, tx, usage, sub }; });
@@ -401,7 +402,7 @@ function decodeCardholderIdImage(value){
  const isPng=data.length>=8&&data.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
  return isJpeg||isPng?data:null;
 }
-app.post('/api/customers', biz, asyncRoute(async(req,res)=>{
+app.post('/api/customers', biz, requireActiveBusiness, asyncRoute(async(req,res)=>{
  const email=String(req.body.email||'').trim().toLowerCase();
  const firstName=String(req.body.first_name||'').trim();
  const lastName=String(req.body.last_name||'').trim();
@@ -410,7 +411,7 @@ app.post('/api/customers', biz, asyncRoute(async(req,res)=>{
  await auditEvent(pool,{businessId:req.auth.businessId},'customer.create',{customer:customer.public_id},req.ip).catch(()=>{});
  res.status(201).json({customer:F.customerView(customer)});
 }));
-app.get('/api/customers/:id/kyc', biz, asyncRoute(async(req,res)=>{
+app.get('/api/customers/:id/kyc', biz, requireActiveBusiness, asyncRoute(async(req,res)=>{
  const customerId=String(req.params.id||'');
  if(!/^cus_[0-9a-f]{24}$/.test(customerId))return res.status(404).json({error:'Customer not found.'});
  let customer=(await tenantDb(req,c=>c.query('SELECT * FROM end_users WHERE business_id=$1 AND public_id=$2',[req.auth.businessId,customerId]))).rows[0];
@@ -418,7 +419,7 @@ app.get('/api/customers/:id/kyc', biz, asyncRoute(async(req,res)=>{
  if(customer.kyc_status==='pending'||customer.kyc_status==='rejected'){try{customer=await F.syncKyc(req.auth.businessId,customer);}catch(e){if(!e.status)throw e;}}
  res.json({customer_id:customer.public_id,kyc_status:customer.kyc_status});
 }));
-app.post('/api/customers/:id/kyc', biz, asyncRoute(async(req,res)=>{
+app.post('/api/customers/:id/kyc', biz, requireActiveBusiness, asyncRoute(async(req,res)=>{
  const customerId=String(req.params.id||'');
  if(!/^cus_[0-9a-f]{24}$/.test(customerId))return res.status(404).json({error:'Customer not found.'});
  const customer=(await tenantDb(req,c=>c.query('SELECT * FROM end_users WHERE business_id=$1 AND public_id=$2',[req.auth.businessId,customerId]))).rows[0];

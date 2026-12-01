@@ -73,6 +73,7 @@ async function register(name) { const c = new Client(); const data = await regis
  const privEsc = new Client(); const rolePayload = await registrationData('Eve'); rolePayload.role = 'admin'; r = await privEsc.post('/api/auth/register', rolePayload); check('register ignores role=admin', r.status === 201 && r.data.user.role === 'business' && r.data.redirect === '/dashboard');
  r = await privEsc.get('/api/admin/businesses'); check('mass-assigned admin role gives no access', r.status === 403);
  r = await A.c.post('/api/keys', { label: 'x' }); check('pending business cannot create key', r.status === 403);
+ r = await A.c.post('/api/customers', { first_name: 'Blocked', last_name: 'Holder', email: 'pending-holder-' + tag + '@example.com' }); check('pending business cannot create cardholders', r.status === 403);
 
  console.log('--- CSRF');
  r = await admin.patch(`/api/admin/businesses/${A.bizId}`, { status: 'pending' }, { csrf: false }); check('cookie write without client header blocked', r.status === 403);
