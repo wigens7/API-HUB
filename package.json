@@ -21,6 +21,7 @@
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
     "pg": "^8.13.1",
-    "libphonenumber-js": "^1.13.17"
+    "libphonenumber-js": "^1.13.17",
+    "i18n-iso-countries": "^7.14.0"
   }
 }
