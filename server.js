@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { getCountries, getCountryCallingCode, parsePhoneNumberFromString } = require('libphonenumber-js/max');
+const isoCountries = require('i18n-iso-countries');
 const { pool, scoped, UUID_RE } = require('./lib/db');
 const { providerRequest, redactProvider, P, configured: providerConfigured, PROVIDER_MODE: providerModeFn } = require('./lib/provider');
 const F = require('./lib/finance');
@@ -291,7 +292,7 @@ app.get('/api/auth/challenge', signupChallengeLimiter, asyncRoute(async (_req,re
   res.json({ challengeId, question: 'What is ' + first + ' + ' + second + '?' });
 }));
 app.get('/api/auth/countries', (_req,res) => {
-  const countries = getCountries().map(code => ({ code, name: COUNTRY_NAMES.of(code) || code, callingCode: getCountryCallingCode(code) }))
+  const countries = getCountries().map(code => ({ code, alpha3: isoCountries.alpha2ToAlpha3(code) || null, name: COUNTRY_NAMES.of(code) || code, callingCode: getCountryCallingCode(code) }))
     .sort((a,b) => a.name.localeCompare(b.name, 'en'));
   res.set('Cache-Control', 'public, max-age=86400');
   res.json({ countries });
@@ -385,6 +386,75 @@ app.post('/api/keys', biz, asyncRoute(async(req,res)=>{const label=String(req.bo
 app.delete('/api/keys/:id', biz, asyncRoute(async(req,res)=>{if(!UUID_RE.test(req.params.id))return res.status(404).json({error:'Active API key not found.'});const q=await tenantDb(req,async c=>{const r=await c.query('UPDATE api_keys SET revoked_at=NOW() WHERE id=$1 AND business_id=$2 AND revoked_at IS NULL RETURNING id',[req.params.id,req.auth.businessId]);if(r.rowCount)await auditEvent(c,req.auth,'api_key.revoked',{keyId:req.params.id},req.ip);return r;});if(!q.rowCount)return res.status(404).json({error:'Active API key not found.'});res.json({ok:true});}));
 app.get('/api/kyc', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query(`SELECT k.id,k.customer_email,k.customer_name,k.country,k.status,e.public_id AS customer_id,k.created_at,k.updated_at FROM kyc_submissions k LEFT JOIN end_users e ON e.id=k.end_user_id WHERE k.business_id=$1 ORDER BY k.created_at DESC LIMIT 100`,[req.auth.businessId]));res.json({submissions:q.rows});}));
 app.get('/api/customers', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query('SELECT * FROM end_users WHERE business_id=$1 ORDER BY created_at DESC LIMIT 200',[req.auth.businessId]));res.json({customers:q.rows.map(F.customerView)});}));
+function validCardholderBirthDate(value){
+ const m=/^(0[1-9]|[12][0-9]|3[01])\/(0[1-9]|1[0-2])\/([0-9]{4})$/.exec(String(value||''));
+ if(!m)return false;
+ const day=Number(m[1]),month=Number(m[2]),year=Number(m[3]);
+ const d=new Date(Date.UTC(year,month-1,day));
+ return d.getUTCFullYear()===year&&d.getUTCMonth()===month-1&&d.getUTCDate()===day&&d.getTime()<=Date.now();
+}
+function decodeCardholderIdImage(value){
+ if(typeof value!=='string'||!value||value.length>9000000||!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value))return null;
+ const data=Buffer.from(value,'base64');
+ if(!data.length||data.length>6500000||data.toString('base64')!==value)return null;
+ const isJpeg=data.length>=3&&data[0]===0xff&&data[1]===0xd8&&data[2]===0xff;
+ const isPng=data.length>=8&&data.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
+ return isJpeg||isPng?data:null;
+}
+app.post('/api/customers', biz, asyncRoute(async(req,res)=>{
+ const email=String(req.body.email||'').trim().toLowerCase();
+ const firstName=String(req.body.first_name||'').trim();
+ const lastName=String(req.body.last_name||'').trim();
+ if(!/^\S+@\S+\.\S+$/.test(email)||email.length>254||!firstName||firstName.length>80||!lastName||lastName.length>80)return res.status(400).json({error:'First name, last name and a valid email address are required.'});
+ const customer=await F.createEndUser(req.auth.businessId,{email,first_name:firstName,last_name:lastName});
+ await auditEvent(pool,{businessId:req.auth.businessId},'customer.create',{customer:customer.public_id},req.ip).catch(()=>{});
+ res.status(201).json({customer:F.customerView(customer)});
+}));
+app.get('/api/customers/:id/kyc', biz, asyncRoute(async(req,res)=>{
+ const customerId=String(req.params.id||'');
+ if(!/^cus_[0-9a-f]{24}$/.test(customerId))return res.status(404).json({error:'Customer not found.'});
+ let customer=(await tenantDb(req,c=>c.query('SELECT * FROM end_users WHERE business_id=$1 AND public_id=$2',[req.auth.businessId,customerId]))).rows[0];
+ if(!customer)return res.status(404).json({error:'Customer not found.'});
+ if(customer.kyc_status==='pending'||customer.kyc_status==='rejected'){try{customer=await F.syncKyc(req.auth.businessId,customer);}catch(e){if(!e.status)throw e;}}
+ res.json({customer_id:customer.public_id,kyc_status:customer.kyc_status});
+}));
+app.post('/api/customers/:id/kyc', biz, asyncRoute(async(req,res)=>{
+ const customerId=String(req.params.id||'');
+ if(!/^cus_[0-9a-f]{24}$/.test(customerId))return res.status(404).json({error:'Customer not found.'});
+ const customer=(await tenantDb(req,c=>c.query('SELECT * FROM end_users WHERE business_id=$1 AND public_id=$2',[req.auth.businessId,customerId]))).rows[0];
+ if(!customer)return res.status(404).json({error:'Customer not found.'});
+ const body=req.body||{};
+ if(body.accepted_terms!==true)return res.status(400).json({error:'Confirm the card service terms before submitting verification.'});
+ const country=String(body.country||'').trim().toUpperCase();
+ const country3=isoCountries.alpha2ToAlpha3(country);
+ if(!SUPPORTED_PHONE_COUNTRIES.has(country)||!country3)return res.status(400).json({error:'Select a supported country.'});
+ const phoneInput=String(body.phone_number||'').trim();
+ if(!phoneInput||phoneInput.length>30||/^\+|^00/.test(phoneInput))return res.status(400).json({error:'Enter the local phone number without the international dial code.'});
+ const phone=parsePhoneNumberFromString(phoneInput,country);
+ if(!phone||!phone.isValid()||phone.country!==country)return res.status(400).json({error:'Enter a valid phone number for the selected country.'});
+ const dateOfBirth=String(body.date_of_birth||'').trim();
+ const idNumber=String(body.id_number||'').trim();
+ const placeOfBirth=String(body.place_of_birth||'').trim();
+ const idType=String(body.id_type||'').trim();
+ const line1=String(body.line1||'').trim();
+ const city=String(body.city||'').trim();
+ const stateRegion=String(body.state||'').trim();
+ const postalCode=String(body.postal_code||'').trim();
+ const occupation=String(body.occupation||'').trim();
+ const employmentStatus=String(body.employment_status||'').trim();
+ const accountPurpose=String(body.account_purpose||'').trim();
+ const annualSalary=String(body.annual_salary||'').trim();
+ const expectedVolume=String(body.expected_monthly_volume||'').trim();
+ const validMoney=value=>/^\d+(?:\.\d{1,2})?$/.test(value)&&Number.isFinite(Number(value))&&Number(value)>=0&&value.length<=20;
+ const idImage=decodeCardholderIdImage(body.id_front_image);
+ if(!validCardholderBirthDate(dateOfBirth)||!idNumber||idNumber.length>100||!placeOfBirth||placeOfBirth.length>120||!['National ID','Passport',"Driver's License"].includes(idType)||!line1||line1.length>200||!city||city.length>100||!stateRegion||stateRegion.length>100||!postalCode||postalCode.length>24||!occupation||occupation.length>100||!['Employed','Self-employed','Unemployed','Student','Retired'].includes(employmentStatus)||!['Personal','Business','Online purchases','Travel','Savings','Other'].includes(accountPurpose)||!validMoney(annualSalary)||!validMoney(expectedVolume)||!idImage)return res.status(400).json({error:'Check the required verification fields. Use a valid date, amounts, and a JPG or PNG image no larger than 6.5 MB.'});
+ const providerBody={id_number:idNumber,phone_number:phone.nationalNumber,date_of_birth:dateOfBirth,dial_code:'+'+phone.countryCallingCode,id_front_image:body.id_front_image,line1,state:stateRegion,postal_code:postalCode,city,country:country3,id_type:idType,occupation,employment_status:employmentStatus,account_purpose:accountPurpose,annual_salary:annualSalary,expected_monthly_volume:expectedVolume,place_of_birth:placeOfBirth};
+ await F.submitKyc(req.auth.businessId,customer,providerBody,req.ip);
+ await auditEvent(pool,{businessId:req.auth.businessId},'kyc.submit',{customer:customer.public_id},req.ip).catch(()=>{});
+ const fresh=(await tenantDb(req,c=>c.query('SELECT * FROM end_users WHERE business_id=$1 AND public_id=$2',[req.auth.businessId,customerId]))).rows[0];
+ res.status(201).json({customer:F.customerView(fresh),notice:'Verification details were forwarded to the card provider. Zytrelix does not store the identification image.'});
+}));
+
 const walletRouter = express.Router(); registerWallet(walletRouter, req => req.auth.businessId, { auditEvent }, '');
 app.use('/api/wallet', biz, walletRouter);
 app.get('/api/cards', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query('SELECT c.id,e.public_id AS customer_id,c.cardholder_name,c.last_four,c.brand,c.status,c.provider_balance AS balance,c.currency,c.created_at FROM cards c LEFT JOIN end_users e ON e.id=c.end_user_id WHERE c.business_id=$1 ORDER BY c.created_at DESC LIMIT 100',[req.auth.businessId]));res.json({cards:q.rows});}));

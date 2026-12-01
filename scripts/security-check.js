@@ -33,7 +33,7 @@ async function register(name) { const c = new Client(); const data = await regis
  r = await anon.get('/dashboard'); check('anonymous /dashboard redirects', r.status === 302);
  for (const p of ['/api/admin/businesses', '/api/admin/kyc', '/api/admin/api-keys', '/api/admin/transactions', '/api/admin/subscriptions', '/api/admin/audit', '/api/admin/dashboard', '/api/keys', '/api/dashboard']) { r = await anon.get(p); check(`anonymous GET ${p} -> 401`, r.status === 401, r.status); }
  r = await anon.get('/api/health'); check('health does not leak provider/database config', r.status === 200 && Object.keys(r.data).sort().join() === 'ok,service', JSON.stringify(r.data));
- r = await anon.get('/api/auth/countries'); const haiti = r.data && r.data.countries && r.data.countries.find(country => country.code === 'HT'); check('country selector data includes Haiti +509', r.status === 200 && r.data.countries.length >= 195 && haiti && haiti.callingCode === '509');
+ r = await anon.get('/api/auth/countries'); const haiti = r.data && r.data.countries && r.data.countries.find(country => country.code === 'HT'); check('country selector data includes Haiti +509 and provider code', r.status === 200 && r.data.countries.length >= 195 && haiti && haiti.callingCode === '509' && haiti.alpha3 === 'HTI');
  r = await anon.get('/api/auth/challenge'); const challengeMatch = r.data && /^What is (\d+) \+ (\d+)\?$/.exec(r.data.question || ''); const firstChallengeId = r.data && r.data.challengeId; check('signup returns an opaque random addition without the answer', r.status === 200 && /^[a-f0-9]{48}$/.test(firstChallengeId || '') && challengeMatch && !Object.hasOwn(r.data,'answer'));
  r = await anon.get('/api/auth/challenge'); check('opening signup issues a new challenge', r.status === 200 && r.data.challengeId !== firstChallengeId);
  const missingChallenge = await registrationData('NoChallenge',false); r = await anon.post('/api/auth/register', missingChallenge); check('registration rejects a missing addition challenge', r.status === 400);
@@ -80,6 +80,12 @@ async function register(name) { const c = new Client(); const data = await regis
 
  console.log('--- admin approves businesses');
  for (const t of [A, B]) { r = await admin.patch(`/api/admin/businesses/${t.bizId}`, { status: 'active' }); check('admin approves business', r.status === 200 && r.data.business.status === 'active'); }
+ const newHolder = await A.c.post('/api/customers', { first_name: 'Card', last_name: 'Holder', email: 'holder-A-' + tag + '@example.com' }); const holderId = newHolder.data && newHolder.data.customer && newHolder.data.customer.id; check('business can create a cardholder record', newHolder.status === 201 && holderId && newHolder.data.customer.kyc_status === 'not_submitted');
+ r = await A.c.get('/api/customers/' + holderId + '/kyc'); check('new cardholder starts not submitted', r.status === 200 && r.data.kyc_status === 'not_submitted');
+ r = await B.c.get('/api/customers/' + holderId + '/kyc'); check('another business cannot read the cardholder KYC record', r.status === 404);
+ r = await A.c.post('/api/customers/' + holderId + '/kyc', { accepted_terms: false }); check('KYC requires explicit terms acceptance', r.status === 400 && /terms/i.test(r.data.error || ''));
+ r = await A.c.post('/api/customers/' + holderId + '/kyc', { accepted_terms: true, country: 'ZZ' }); check('KYC rejects unsupported countries before provider submission', r.status === 400 && /country/i.test(r.data.error || ''));
+
  r = await A.c.get('/api/auth/countries'); check('incorporation country selector includes Haiti and its calling code', r.status === 200 && r.data.countries.some(c => c.code === 'HT' && c.callingCode === '509'));
  r = await B.c.post('/api/keys', { label: 'blocked production key', environment: 'production' }); check('unverified business cannot create production key', r.status === 403 && /verification/i.test(r.data.error || ''));
  r = await A.c.get('/api/business/verification'); check('business starts without verification', r.status === 200 && r.data.verification === null);

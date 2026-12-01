@@ -26,3 +26,5 @@
 
 /* Grouped user dashboard navigation */
 .sidebar nav{flex:1;min-height:0;overflow-y:auto;gap:15px;padding:2px 4px 12px 0}.nav-section{display:flex;flex-direction:column;gap:4px}.nav-section-title{padding:0 12px 4px;color:#7187a5;font-size:9px;font-weight:800;letter-spacing:1.25px;text-transform:uppercase}.nav-item{padding:10px 12px}.nav-item span{flex:0 0 18px}
+
+.page-head-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.cardholder-select{min-width:260px}.cardholder-select label{display:block;margin-bottom:6px}.cardholder-select select{width:100%}.cardholder-status{margin:8px 0 12px}.cardholder-consent{display:flex;align-items:flex-start;gap:9px;line-height:1.5}.cardholder-consent input{margin-top:3px}.cardholder-form .form-section+.form-section{margin-top:14px}@media(max-width:620px){.page-head-actions{width:100%;justify-content:flex-start}.cardholder-select{min-width:0;width:100%}}
