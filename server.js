@@ -44,12 +44,23 @@ CREATE TABLE IF NOT EXISTS businesses (
  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','active','suspended')),
  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS country TEXT;
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS mobile_number TEXT;
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS residential_address TEXT;
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS city TEXT;
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS state_region TEXT;
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS postal_code TEXT;
 CREATE TABLE IF NOT EXISTS users (
  id UUID PRIMARY KEY DEFAULT gen_random_uuid(), business_id UUID REFERENCES businesses(id) ON DELETE CASCADE,
  name TEXT NOT NULL, email TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL,
  role TEXT NOT NULL CHECK (role IN ('admin','business')), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
  CHECK ((role = 'admin' AND business_id IS NULL) OR (role = 'business' AND business_id IS NOT NULL))
 );
+ALTER TABLE users ADD COLUMN IF NOT EXISTS first_name TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS last_name TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS username TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS date_of_birth DATE;
+CREATE UNIQUE INDEX IF NOT EXISTS users_username_unique_idx ON users(LOWER(username)) WHERE username IS NOT NULL;
 CREATE TABLE IF NOT EXISTS api_keys (
  id UUID PRIMARY KEY DEFAULT gen_random_uuid(), business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
  label TEXT NOT NULL, key_prefix TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE,
@@ -247,11 +258,53 @@ app.get('/dashboard/assets/:file', pageSession, guardPage('business'), (req, res
 // ---------- public / auth ----------
 app.get('/api/health', (_req,res) => res.json({ ok: true, service: 'Zytrelix API Hub' }));
 app.post('/api/auth/register', authLimiter, asyncRoute(async (req,res) => {
- const name = String(req.body.name || '').trim(), businessName = String(req.body.businessName || '').trim(), email = String(req.body.email || '').toLowerCase().trim(), password = String(req.body.password || '');
- if (!name || !businessName || !/^\S+@\S+\.\S+$/.test(email) || password.length < 12) return res.status(400).json({ error: 'Enter your name, business name, valid email and a password of at least 12 characters.' });
- const client = await pool.connect();
- try { await client.query('BEGIN'); const b = await client.query('INSERT INTO businesses(name,email) VALUES($1,$2) RETURNING id,status', [businessName,email]); const p = await bcrypt.hash(password,12); const u = await client.query(`INSERT INTO users(business_id,name,email,password_hash,role) VALUES($1,$2,$3,$4,'business') RETURNING id,name,email,role,business_id`, [b.rows[0].id,name,email,p]); await client.query(`INSERT INTO subscriptions(business_id) VALUES($1)`, [b.rows[0].id]); await client.query(`INSERT INTO wallets(business_id) VALUES($1)`, [b.rows[0].id]); await auditEvent(client, { businessId: b.rows[0].id, sub: u.rows[0].id }, 'business.registered', { businessName }, req.ip); await client.query('COMMIT'); setSession(req, res, u.rows[0]); res.status(201).json({ user:u.rows[0], business:{id:b.rows[0].id,status:b.rows[0].status}, redirect:'/dashboard' }); }
- catch(e) { await client.query('ROLLBACK').catch(()=>{}); if (e.code==='23505') return res.status(409).json({error:'An account with this email already exists.'}); throw e; } finally { client.release(); }
+  const firstName = String(req.body.firstName || '').trim();
+  const lastName = String(req.body.lastName || '').trim();
+  const username = String(req.body.username || '').trim().toLowerCase();
+  const dateOfBirth = String(req.body.dateOfBirth || '').trim();
+  const country = String(req.body.country || '').trim().toUpperCase();
+  const mobileNumber = String(req.body.mobileNumber || '').trim();
+  const email = String(req.body.email || '').toLowerCase().trim();
+  const residentialAddress = String(req.body.residentialAddress || '').trim();
+  const city = String(req.body.city || '').trim();
+  const stateRegion = String(req.body.stateRegion || '').trim();
+  const postalCode = String(req.body.postalCode || '').trim();
+  const password = String(req.body.password || '');
+  const name = [firstName, lastName].join(' ');
+  // The form intentionally has no business-name field; use the unique username for the workspace label.
+  const businessName = username;
+  const isValidBirthDate = value => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value > new Date().toISOString().slice(0,10)) return false;
+    const parsed = new Date(value + 'T00:00:00.000Z');
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0,10) === value;
+  };
+  const valid = firstName && !/\s/.test(firstName) && firstName.length <= 80 &&
+    lastName && !/\s/.test(lastName) && lastName.length <= 80 &&
+    /^[a-z0-9_-]{3,30}$/.test(username) && isValidBirthDate(dateOfBirth) &&
+    /^[A-Z]{2}$/.test(country) && /^[1-9]\d{7,14}$/.test(mobileNumber) &&
+    /^\S+@\S+\.\S+$/.test(email) && email.length <= 254 &&
+    residentialAddress.length > 0 && residentialAddress.length <= 200 &&
+    city.length > 0 && city.length <= 100 && stateRegion.length > 0 && stateRegion.length <= 100 &&
+    postalCode.length > 0 && postalCode.length <= 24 && password.length >= 12;
+  if (!valid) return res.status(400).json({ error: 'Check the required registration fields. Passwords must be at least 12 characters.' });
+  if (String(req.body.securityAnswer || '').trim() !== '18') return res.status(400).json({ error: 'The security-check answer is incorrect.' });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const b = await client.query('INSERT INTO businesses(name,email,country,mobile_number,residential_address,city,state_region,postal_code) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,status', [businessName,email,country,mobileNumber,residentialAddress,city,stateRegion,postalCode]);
+    const passwordHash = await bcrypt.hash(password,12);
+    const u = await client.query("INSERT INTO users(business_id,name,email,password_hash,role,first_name,last_name,username,date_of_birth) VALUES($1,$2,$3,$4,'business',$5,$6,$7,$8) RETURNING id,name,email,role,business_id", [b.rows[0].id,name,email,passwordHash,firstName,lastName,username,dateOfBirth]);
+    await client.query('INSERT INTO subscriptions(business_id) VALUES($1)', [b.rows[0].id]);
+    await client.query('INSERT INTO wallets(business_id) VALUES($1)', [b.rows[0].id]);
+    await auditEvent(client, { businessId: b.rows[0].id, sub: u.rows[0].id }, 'business.registered', { businessName }, req.ip);
+    await client.query('COMMIT');
+    setSession(req, res, u.rows[0]);
+    res.status(201).json({ user:u.rows[0], business:{id:b.rows[0].id,status:b.rows[0].status}, redirect:'/dashboard' });
+  } catch(e) {
+    await client.query('ROLLBACK').catch(()=>{});
+    if (e.code==='23505') return res.status(409).json({error:e.constraint==='users_username_unique_idx'?'This username is already taken.':'An account with this email already exists.'});
+    throw e;
+  } finally { client.release(); }
 }));
 const DUMMY_HASH = bcrypt.hashSync('timing-equalizer', 12);
 app.post('/api/auth/login', authLimiter, asyncRoute(async (req,res) => {
