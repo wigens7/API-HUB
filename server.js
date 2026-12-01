@@ -38,6 +38,7 @@ app.use('/api/', (_req, res, next) => { res.set('Cache-Control', 'no-store'); ne
 app.use('/api/', rateLimit({ windowMs: 60_000, limit: 90, standardHeaders: true, legacyHeaders: false, skip: req => req.path.startsWith('/webhooks/') }));
 app.use('/v1/', rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: true, legacyHeaders: false }));
 const authLimiter = rateLimit({ windowMs: 15 * 60_000, limit: Number(process.env.AUTH_RATE_LIMIT || 15), standardHeaders: true, legacyHeaders: false, message: { error: 'Too many attempts. Try again later.' } });
+const verificationSubmitLimiter = rateLimit({ windowMs: 60 * 60_000, limit: 10, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many verification submissions. Try again later.' } });
 // Only public, non-sensitive assets are served statically. Dashboard code lives in views/ behind role checks.
 app.use(express.static(path.join(__dirname, 'public'), { index: false }));
 
@@ -55,6 +56,17 @@ ALTER TABLE businesses ADD COLUMN IF NOT EXISTS residential_address TEXT;
 ALTER TABLE businesses ADD COLUMN IF NOT EXISTS city TEXT;
 ALTER TABLE businesses ADD COLUMN IF NOT EXISTS state_region TEXT;
 ALTER TABLE businesses ADD COLUMN IF NOT EXISTS postal_code TEXT;
+CREATE TABLE IF NOT EXISTS business_verifications (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+ business_id UUID NOT NULL UNIQUE REFERENCES businesses(id) ON DELETE CASCADE,
+ business_name TEXT NOT NULL, country_of_incorporation CHAR(2) NOT NULL, website_url TEXT NOT NULL,
+ founder_full_name TEXT NOT NULL, founder_email TEXT NOT NULL,
+ certificate_name TEXT NOT NULL, certificate_mime TEXT NOT NULL CHECK (certificate_mime IN ('application/pdf','image/jpeg','image/png')),
+ certificate_size INTEGER NOT NULL CHECK (certificate_size BETWEEN 1 AND 1048576), certificate_data BYTEA NOT NULL,
+ status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+ submitted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), reviewed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS business_verifications_status_idx ON business_verifications(status, submitted_at);
 CREATE TABLE IF NOT EXISTS users (
  id UUID PRIMARY KEY DEFAULT gen_random_uuid(), business_id UUID REFERENCES businesses(id) ON DELETE CASCADE,
  name TEXT NOT NULL, email TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL,
@@ -124,7 +136,7 @@ INSERT INTO subscriptions (business_id) SELECT id FROM businesses ON CONFLICT DO
 // restricted, non-superuser role (SET LOCAL ROLE). PostgreSQL row-level security then limits that role to
 // rows whose business_id equals app.business_id. The admin role has its own, narrower privilege set
 // (no password hashes, no API key hashes). If the context is missing, the policies match no rows.
-const tenantRows = ['kyc_submissions', 'cards', 'transactions', 'api_usage', 'api_keys', 'webhook_endpoints', 'subscriptions', 'audit_logs'];
+const tenantRows = ['kyc_submissions', 'cards', 'transactions', 'api_usage', 'api_keys', 'webhook_endpoints', 'subscriptions', 'audit_logs', 'business_verifications'];
 // finance tables get RLS and grants from lib/schema.js
 const TENANT_PREDICATE = `business_id = NULLIF(current_setting('app.business_id', true), '')::uuid`;
 const security = `
@@ -161,6 +173,9 @@ GRANT SELECT, INSERT ON transactions TO zytrelix_tenant;
 GRANT SELECT, INSERT ON api_usage TO zytrelix_tenant;
 GRANT INSERT ON audit_logs TO zytrelix_tenant;
 GRANT SELECT ON subscriptions TO zytrelix_tenant;
+GRANT SELECT (id, business_id, business_name, country_of_incorporation, website_url, founder_full_name, founder_email, certificate_name, certificate_mime, certificate_size, status, submitted_at, reviewed_at) ON business_verifications TO zytrelix_tenant;
+GRANT INSERT (business_id, business_name, country_of_incorporation, website_url, founder_full_name, founder_email, certificate_name, certificate_mime, certificate_size, certificate_data, status, submitted_at) ON business_verifications TO zytrelix_tenant;
+GRANT UPDATE (business_name, country_of_incorporation, website_url, founder_full_name, founder_email, certificate_name, certificate_mime, certificate_size, certificate_data, status, submitted_at, reviewed_at) ON business_verifications TO zytrelix_tenant;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO zytrelix_tenant, zytrelix_admin;
 -- admin privileges
 GRANT SELECT, UPDATE (status) ON businesses TO zytrelix_admin;
@@ -170,6 +185,8 @@ GRANT SELECT, UPDATE (status, admin_decision, reviewed_by, reviewed_at, review_n
 GRANT SELECT ON cards, transactions, api_usage TO zytrelix_admin;
 GRANT SELECT, INSERT ON audit_logs TO zytrelix_admin;
 GRANT SELECT, INSERT, UPDATE ON subscriptions TO zytrelix_admin;
+GRANT SELECT ON business_verifications TO zytrelix_admin;
+GRANT UPDATE (status, reviewed_at) ON business_verifications TO zytrelix_admin;
 ${financeSecurityGrants}
 `;
 
@@ -226,9 +243,10 @@ function guardPage(role) {
 async function requireApiKey(req,res,next) {
  const raw = req.get('x-api-key') || ''; if (!raw) return res.status(401).json({ error: 'X-API-Key header is required.' });
  try {
-  const result = await pool.query(`SELECT k.id AS key_id,k.business_id,k.environment,b.status AS business_status,COALESCE(s.status,'active') AS subscription_status FROM api_keys k JOIN businesses b ON b.id=k.business_id LEFT JOIN subscriptions s ON s.business_id=k.business_id WHERE k.key_hash=$1 AND k.revoked_at IS NULL`, [hashKey(raw)]);
+  const result = await pool.query(`SELECT k.id AS key_id,k.business_id,k.environment,b.status AS business_status,COALESCE(s.status,'active') AS subscription_status,v.status AS verification_status FROM api_keys k JOIN businesses b ON b.id=k.business_id LEFT JOIN subscriptions s ON s.business_id=k.business_id LEFT JOIN business_verifications v ON v.business_id=k.business_id WHERE k.key_hash=$1 AND k.revoked_at IS NULL`, [hashKey(raw)]);
   if (!result.rowCount) return res.status(401).json({ error: 'Invalid API key.' });
   const row = result.rows[0]; if (row.business_status !== 'active') return res.status(403).json({ error: 'Business account is not active.' });
+  if (row.environment === 'production' && row.verification_status !== 'approved') return res.status(403).json({ error: 'Business verification is required before using production API keys.' });
   if (row.subscription_status !== 'active') return res.status(403).json({ error: `Subscription is ${row.subscription_status}. Contact support.` });
   if (row.environment !== PROVIDER_MODE) return res.status(403).json({ error: `This API key is for ${row.environment}, but provider mode is ${PROVIDER_MODE}.` });
   req.partner = { businessId: row.business_id, apiKeyId: row.key_id, environment: row.environment };
@@ -362,7 +380,7 @@ app.get('/api/dashboard', biz, asyncRoute(async (req,res) => {
 app.get('/api/keys', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query('SELECT id,label,key_prefix,environment,last_used_at,created_at,revoked_at FROM api_keys WHERE business_id=$1 ORDER BY created_at DESC',[req.auth.businessId]));res.json({keys:q.rows});}));
 app.post('/api/keys', biz, asyncRoute(async(req,res)=>{const label=String(req.body.label||'').trim().slice(0,80);const environment= req.body.environment==='production'?'production':'sandbox';if(!label)return res.status(400).json({error:'API key name is required.'});
  const raw=`zy_${environment==='sandbox'?'test':'live'}_${crypto.randomBytes(24).toString('hex')}`;
- const out=await tenantDb(req,async c=>{const b=await c.query('SELECT status FROM businesses WHERE id=$1',[req.auth.businessId]);if(!b.rowCount||b.rows[0].status!=='active')return {error:'Your business must be approved before creating API keys.'};if(environment!==PROVIDER_MODE)return {error:`${environment} API keys are unavailable while provider mode is ${PROVIDER_MODE}.`};const q=await c.query('INSERT INTO api_keys(business_id,label,key_prefix,key_hash,environment) VALUES($1,$2,$3,$4,$5) RETURNING id,label,key_prefix,environment,created_at',[req.auth.businessId,label,raw.slice(0,15),hashKey(raw),environment]);await auditEvent(c,req.auth,'api_key.created',{keyId:q.rows[0].id,environment},req.ip);return {key:q.rows[0]};});
+ const out=await tenantDb(req,async c=>{const b=await c.query('SELECT status FROM businesses WHERE id=$1',[req.auth.businessId]);if(!b.rowCount||b.rows[0].status!=='active')return {error:'Your business must be approved before creating API keys.'};if(environment==='production'){const v=await c.query('SELECT status FROM business_verifications WHERE business_id=$1',[req.auth.businessId]);if(!v.rowCount||v.rows[0].status!=='approved')return {error:'Business verification is required before creating production API keys.'};}if(environment!==PROVIDER_MODE)return {error:`${environment} API keys are unavailable while provider mode is ${PROVIDER_MODE}.`};const q=await c.query('INSERT INTO api_keys(business_id,label,key_prefix,key_hash,environment) VALUES($1,$2,$3,$4,$5) RETURNING id,label,key_prefix,environment,created_at',[req.auth.businessId,label,raw.slice(0,15),hashKey(raw),environment]);await auditEvent(c,req.auth,'api_key.created',{keyId:q.rows[0].id,environment},req.ip);return {key:q.rows[0]};});
  if(out.error)return res.status(403).json({error:out.error});res.status(201).json({key:out.key,secret:raw,warning:'Copy this key now. It will not be shown again.'});}));
 app.delete('/api/keys/:id', biz, asyncRoute(async(req,res)=>{if(!UUID_RE.test(req.params.id))return res.status(404).json({error:'Active API key not found.'});const q=await tenantDb(req,async c=>{const r=await c.query('UPDATE api_keys SET revoked_at=NOW() WHERE id=$1 AND business_id=$2 AND revoked_at IS NULL RETURNING id',[req.params.id,req.auth.businessId]);if(r.rowCount)await auditEvent(c,req.auth,'api_key.revoked',{keyId:req.params.id},req.ip);return r;});if(!q.rowCount)return res.status(404).json({error:'Active API key not found.'});res.json({ok:true});}));
 app.get('/api/kyc', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query(`SELECT k.id,k.customer_email,k.customer_name,k.country,k.status,e.public_id AS customer_id,k.created_at,k.updated_at FROM kyc_submissions k LEFT JOIN end_users e ON e.id=k.end_user_id WHERE k.business_id=$1 ORDER BY k.created_at DESC LIMIT 100`,[req.auth.businessId]));res.json({submissions:q.rows});}));
@@ -375,13 +393,68 @@ app.get('/api/activity', biz, asyncRoute(async(req,res)=>{const q=await tenantDb
 app.get('/api/subscription', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query('SELECT plan,status,updated_at FROM subscriptions WHERE business_id=$1',[req.auth.businessId]));res.json({subscription:q.rows[0]||null});}));
 
 // ---------- admin API (admin role only; every route passes requireAuth then requireAdmin) ----------
+app.get('/api/business/verification', biz, asyncRoute(async(req,res)=>{
+ const q=await tenantDb(req,c=>c.query('SELECT id AS verification_id,status,business_name,country_of_incorporation,website_url,founder_full_name,founder_email,certificate_name,certificate_size,submitted_at,reviewed_at FROM business_verifications WHERE business_id=$1',[req.auth.businessId]));
+ const row=q.rows[0];
+ res.json({verification:row?{status:row.status,businessName:row.business_name,countryOfIncorporation:row.country_of_incorporation,websiteUrl:row.website_url,founderFullName:row.founder_full_name,founderEmail:row.founder_email,certificateName:row.certificate_name,certificateSize:row.certificate_size,submittedAt:row.submitted_at,reviewedAt:row.reviewed_at}:null});
+}));
+function parseBusinessCertificate(upload){
+ if(!upload||typeof upload!=='object'||typeof upload.base64!=='string')return {error:'Upload your Certificate of Incorporation.'};
+ const rawName=String(upload.name||'').replace(/\\/g,'/').split('/').pop().trim();
+ const name=rawName.replace(/[^A-Za-z0-9._() -]/g,'_').slice(0,120);
+ const ext=path.extname(name).toLowerCase();
+ const extensions={'.pdf':'application/pdf','.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png'};
+ const encoded=upload.base64;
+ const maxEncoded=Math.ceil(1048576/3)*4+4;
+ if(!name||!extensions[ext]||!encoded||encoded.length>maxEncoded||!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded))return {error:'Use a PDF, JPG, JPEG, or PNG file no larger than 1MB.'};
+ const data=Buffer.from(encoded,'base64');
+ if(!data.length||data.length>1048576||data.toString('base64')!==encoded)return {error:'Use a PDF, JPG, JPEG, or PNG file no larger than 1MB.'};
+ let mime=null;
+ if(data.length>=5&&data.subarray(0,5).toString('ascii')==='%PDF-')mime='application/pdf';
+ else if(data.length>=3&&data[0]===0xff&&data[1]===0xd8&&data[2]===0xff)mime='image/jpeg';
+ else if(data.length>=8&&data.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))mime='image/png';
+ if(!mime||extensions[ext]!==mime)return {error:'The file contents do not match a supported PDF, JPG, JPEG, or PNG file.'};
+ return {name,mime,size:data.length,data};
+}
+app.post('/api/business/verification', biz, verificationSubmitLimiter, asyncRoute(async(req,res)=>{
+ const businessName=String(req.body.businessName||'').trim();
+ const country=String(req.body.countryOfIncorporation||'').trim().toUpperCase();
+ const websiteUrl=String(req.body.websiteUrl||'').trim();
+ const founderFullName=String(req.body.founderFullName||'').trim();
+ const founderEmail=String(req.body.founderEmail||'').trim().toLowerCase();
+ let website=null;try{website=new URL(websiteUrl);}catch(_){}
+ if(!businessName||businessName.length>160||!SUPPORTED_PHONE_COUNTRIES.has(country)||!website||!['http:','https:'].includes(website.protocol)||!website.hostname||website.username||website.password||websiteUrl.length>254||!founderFullName||founderFullName.length>160||!/^\S+@\S+\.\S+$/.test(founderEmail)||founderEmail.length>254)return res.status(400).json({error:'Check the required business verification fields.'});
+ const certificate=parseBusinessCertificate(req.body.certificate);
+ if(certificate.error)return res.status(400).json({error:certificate.error});
+ const verification=await tenantDb(req,async c=>{
+  const q=await c.query("INSERT INTO business_verifications(business_id,business_name,country_of_incorporation,website_url,founder_full_name,founder_email,certificate_name,certificate_mime,certificate_size,certificate_data,status,submitted_at,reviewed_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending',NOW(),NULL) ON CONFLICT (business_id) DO UPDATE SET business_name=EXCLUDED.business_name,country_of_incorporation=EXCLUDED.country_of_incorporation,website_url=EXCLUDED.website_url,founder_full_name=EXCLUDED.founder_full_name,founder_email=EXCLUDED.founder_email,certificate_name=EXCLUDED.certificate_name,certificate_mime=EXCLUDED.certificate_mime,certificate_size=EXCLUDED.certificate_size,certificate_data=EXCLUDED.certificate_data,status='pending',submitted_at=NOW(),reviewed_at=NULL WHERE business_verifications.status <> 'approved' RETURNING status,submitted_at,certificate_name,certificate_size",[req.auth.businessId,businessName,country,websiteUrl,founderFullName,founderEmail,certificate.name,certificate.mime,certificate.size,certificate.data]);
+  if(q.rowCount)await auditEvent(c,req.auth,'business.verification_submitted',{countryOfIncorporation:country,certificateSize:certificate.size},req.ip);
+  return q.rows[0]||null;
+ });
+ if(!verification)return res.status(409).json({error:'This business is already verified.'});
+ res.status(201).json({verification});
+}));
 const admin = express.Router();
 admin.use(requireAuth, requireAdmin);
 admin.get('/dashboard', asyncRoute(async (req,res) => {
  const r = await adminDb(req, async c => { const [biz,kyc,cards,tx,usage,keys] = await Promise.all([c.query(`SELECT COUNT(*)::int AS total,COUNT(*) FILTER (WHERE status='active')::int AS active,COUNT(*) FILTER (WHERE status='pending')::int AS pending,COUNT(*) FILTER (WHERE status='suspended')::int AS suspended FROM businesses`),c.query(`SELECT COUNT(*)::int AS total,COUNT(*) FILTER (WHERE status NOT ILIKE '%approved%' AND status NOT ILIKE '%reject%')::int AS pending FROM kyc_submissions`),c.query('SELECT COUNT(*)::int AS total FROM cards'),c.query('SELECT COUNT(*)::int AS total FROM transactions'),c.query("SELECT COUNT(*)::int AS total FROM api_usage WHERE created_at > NOW()-INTERVAL '30 days'"),c.query('SELECT COUNT(*)::int AS total FROM api_keys WHERE revoked_at IS NULL')]); return { biz, kyc, cards, tx, usage, keys }; });
  res.json({ role:'admin', provider:{ configured:Boolean(PROVIDER_KEY), mode:PROVIDER_MODE }, stats:{ businesses:r.biz.rows[0], kyc:r.kyc.rows[0], cards:r.cards.rows[0].total, transactions:r.tx.rows[0].total, requests30d:r.usage.rows[0].total, activeKeys:r.keys.rows[0].total } });
 }));
-admin.get('/businesses', asyncRoute(async(req,res)=>{const q=await adminDb(req,c=>c.query(`SELECT b.id,b.name,b.email,b.status,b.card_data_reveal,b.created_at,s.plan,s.status AS subscription_status,(SELECT COUNT(*)::int FROM api_keys k WHERE k.business_id=b.id AND k.revoked_at IS NULL) AS api_keys FROM businesses b LEFT JOIN subscriptions s ON s.business_id=b.id ORDER BY b.created_at DESC`));res.json({businesses:q.rows});}));
+admin.get('/businesses/:id/verification-document', asyncRoute(async(req,res)=>{
+ if(!UUID_RE.test(req.params.id))return res.status(404).json({error:'Verification document not found.'});
+ const file=await adminDb(req,async c=>{const q=await c.query('SELECT certificate_data,certificate_mime,certificate_name FROM business_verifications WHERE business_id=$1',[req.params.id]);if(q.rowCount)await auditEvent(c,{sub:req.auth.sub,businessId:req.params.id},'business.verification_document_downloaded',{certificateName:q.rows[0].certificate_name},req.ip);return q.rows[0];});
+ if(!file)return res.status(404).json({error:'Verification document not found.'});
+ res.set('Cache-Control','no-store');res.set('X-Content-Type-Options','nosniff');res.type(file.certificate_mime);res.attachment(file.certificate_name);res.send(file.certificate_data);
+}));
+admin.patch('/businesses/:id/verification', asyncRoute(async(req,res)=>{
+ const status=req.body.status;
+ if(!UUID_RE.test(req.params.id))return res.status(404).json({error:'Business verification not found.'});
+ if(!['approved','rejected'].includes(status))return res.status(400).json({error:'status must be approved or rejected.'});
+ const q=await adminDb(req,async c=>{const r=await c.query('UPDATE business_verifications SET status=$1,reviewed_at=NOW() WHERE business_id=$2 RETURNING business_id,status,reviewed_at',[status,req.params.id]);if(r.rowCount){if(status==='approved')await c.query("UPDATE businesses SET status='active' WHERE id=$1 AND status='pending'",[req.params.id]);await auditEvent(c,{sub:req.auth.sub,businessId:req.params.id},'business.verification_reviewed',{status},req.ip);}return r;});
+ if(!q.rowCount)return res.status(404).json({error:'Business verification not found.'});
+ res.json({verification:q.rows[0]});
+}));
+admin.get('/businesses', asyncRoute(async(req,res)=>{const q=await adminDb(req,c=>c.query(`SELECT b.id,COALESCE(v.business_name,b.name) AS name,b.email,b.status,b.card_data_reveal,b.created_at,s.plan,s.status AS subscription_status,v.status AS verification_status,v.business_name AS verified_business_name,v.country_of_incorporation,v.website_url,v.founder_full_name,v.founder_email,v.certificate_name,v.certificate_size,v.submitted_at AS verification_submitted_at,(SELECT COUNT(*)::int FROM api_keys k WHERE k.business_id=b.id AND k.revoked_at IS NULL) AS api_keys FROM businesses b LEFT JOIN subscriptions s ON s.business_id=b.id LEFT JOIN business_verifications v ON v.business_id=b.id ORDER BY b.created_at DESC`));res.json({businesses:q.rows});}));
 admin.patch('/businesses/:id', asyncRoute(async(req,res)=>{const status=req.body.status;if(!UUID_RE.test(req.params.id))return res.status(404).json({error:'Business not found.'});if(!['pending','active','suspended'].includes(status))return res.status(400).json({error:'Invalid business status.'});const q=await adminDb(req,async c=>{const r=await c.query('UPDATE businesses SET status=$1 WHERE id=$2 RETURNING id,name,email,status',[status,req.params.id]);if(r.rowCount)await auditEvent(c,{sub:req.auth.sub,businessId:req.params.id},'business.status_changed',{businessId:req.params.id,status},req.ip);return r;});if(!q.rowCount)return res.status(404).json({error:'Business not found.'});res.json({business:q.rows[0]});}));
 admin.get('/kyc', asyncRoute(async(req,res)=>{const q=await adminDb(req,c=>c.query(`SELECT k.id,k.business_id,b.name AS business_name,k.customer_email,k.customer_name,k.country,k.status,k.admin_decision,k.review_note,k.provider_customer_id,k.created_at,k.reviewed_at FROM kyc_submissions k JOIN businesses b ON b.id=k.business_id ORDER BY k.created_at DESC LIMIT 300`));res.json({submissions:q.rows});}));
 admin.patch('/kyc/:id', asyncRoute(async(req,res)=>{const decision=req.body.decision;const note=String(req.body.note||'').trim().slice(0,500)||null;if(!UUID_RE.test(req.params.id))return res.status(404).json({error:'KYC submission not found.'});if(!['approved','rejected'].includes(decision))return res.status(400).json({error:'decision must be approved or rejected.'});const q=await adminDb(req,async c=>{const r=await c.query('UPDATE kyc_submissions SET status=$1,admin_decision=$1,reviewed_by=$2,reviewed_at=NOW(),review_note=$3,updated_at=NOW() WHERE id=$4 RETURNING id,business_id,status',[decision,req.auth.sub,note,req.params.id]);if(r.rowCount)await c.query('UPDATE end_users SET kyc_status=$1,kyc_updated_at=NOW() WHERE id=(SELECT end_user_id FROM kyc_submissions WHERE id=$2)',[decision,req.params.id]);if(r.rowCount)await auditEvent(c,{sub:req.auth.sub,businessId:r.rows[0].business_id},'kyc.reviewed',{submissionId:req.params.id,decision},req.ip);return r;});if(!q.rowCount)return res.status(404).json({error:'KYC submission not found.'});res.json({submission:q.rows[0]});}));
