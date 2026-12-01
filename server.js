@@ -7,6 +7,7 @@ const path = require('path');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const { getCountries, getCountryCallingCode, parsePhoneNumberFromString } = require('libphonenumber-js/max');
 const { pool, scoped, UUID_RE } = require('./lib/db');
 const { providerRequest, redactProvider, P, configured: providerConfigured, PROVIDER_MODE: providerModeFn } = require('./lib/provider');
 const F = require('./lib/finance');
@@ -22,12 +23,16 @@ const PROVIDER_KEY = process.env.ZIIROPAY_PUBLIC_KEY; // read via lib/provider; 
 const PROVIDER_MODE = process.env.ZIIROPAY_MODE || 'sandbox';
 const COOKIE_NAME = 'zy_session';
 const SESSION_HOURS = 12;
+const TURNSTILE_SITE_KEY = String(process.env.TURNSTILE_SITE_KEY || '').trim();
+const TURNSTILE_SECRET_KEY = String(process.env.TURNSTILE_SECRET_KEY || '').trim();
+const SUPPORTED_PHONE_COUNTRIES = new Set(getCountries());
+const COUNTRY_NAMES = new Intl.DisplayNames(['en'], { type: 'region' });
 const PLANS = ['free', 'starter', 'growth', 'enterprise'];
 const SUBSCRIPTION_STATUSES = ['active', 'paused', 'cancelled'];
 
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
-app.use(helmet({ contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", 'data:'], connectSrc: ["'self'"], objectSrc: ["'none'"], frameAncestors: ["'none'"], formAction: ["'self'"], upgradeInsecureRequests: [] } } }));
+app.use(helmet({ contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], scriptSrc: ["'self'", 'https://challenges.cloudflare.com'], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", 'data:'], connectSrc: ["'self'", 'https://challenges.cloudflare.com'], frameSrc: ['https://challenges.cloudflare.com'], objectSrc: ["'none'"], frameAncestors: ["'none'"], formAction: ["'self'"], upgradeInsecureRequests: [] } } }));
 const origins = (process.env.CORS_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
 app.use(cors({ origin: (origin, cb) => !origin || origins.includes(origin) ? cb(null, true) : cb(null, false), methods: ['GET','POST','PATCH','DELETE'], allowedHeaders: ['Content-Type','Authorization','X-API-Key','X-Idempotency-Key','X-Zytrelix-Client'] }));
 app.use(express.json({ limit: '12mb' }));
@@ -257,13 +262,43 @@ app.get('/dashboard/assets/:file', pageSession, guardPage('business'), (req, res
 
 // ---------- public / auth ----------
 app.get('/api/health', (_req,res) => res.json({ ok: true, service: 'Zytrelix API Hub' }));
+app.get('/api/auth/config', (_req,res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ turnstileEnabled: Boolean(TURNSTILE_SITE_KEY && TURNSTILE_SECRET_KEY), turnstileSiteKey: TURNSTILE_SITE_KEY || null });
+});
+app.get('/api/auth/countries', (_req,res) => {
+  const countries = getCountries().map(code => ({ code, name: COUNTRY_NAMES.of(code) || code, callingCode: getCountryCallingCode(code) }))
+    .sort((a,b) => a.name.localeCompare(b.name, 'en'));
+  res.set('Cache-Control', 'public, max-age=86400');
+  res.json({ countries });
+});
+async function verifySignupTurnstile(req) {
+  const token = String(req.body['cf-turnstile-response'] || '').trim();
+  if (!TURNSTILE_SITE_KEY || !TURNSTILE_SECRET_KEY) return { configured: false, valid: false };
+  if (!token || token.length > 2048) return { configured: true, valid: false };
+  const form = new URLSearchParams({ secret: TURNSTILE_SECRET_KEY, response: token });
+  if (req.ip) form.set('remoteip', req.ip);
+  try {
+    const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST', body: form, signal: AbortSignal.timeout(8000)
+    });
+    if (!response.ok) return { configured: true, available: false, valid: false };
+    const result = await response.json();
+    return { configured: true, available: true, valid: result.success === true && (!result.action || result.action === 'signup') };
+  } catch (_) {
+    return { configured: true, available: false, valid: false };
+  }
+}
 app.post('/api/auth/register', authLimiter, asyncRoute(async (req,res) => {
   const firstName = String(req.body.firstName || '').trim();
   const lastName = String(req.body.lastName || '').trim();
   const username = String(req.body.username || '').trim().toLowerCase();
   const dateOfBirth = String(req.body.dateOfBirth || '').trim();
   const country = String(req.body.country || '').trim().toUpperCase();
-  const mobileNumber = String(req.body.mobileNumber || '').trim();
+  const mobileInput = String(req.body.mobileNumber || '').trim();
+  const parsedPhone = mobileInput.length <= 40 && SUPPORTED_PHONE_COUNTRIES.has(country)
+    ? parsePhoneNumberFromString(mobileInput, country) : undefined;
+  const mobileNumber = parsedPhone && parsedPhone.isValid() && parsedPhone.country === country ? parsedPhone.number : '';
   const email = String(req.body.email || '').toLowerCase().trim();
   const residentialAddress = String(req.body.residentialAddress || '').trim();
   const city = String(req.body.city || '').trim();
@@ -271,7 +306,6 @@ app.post('/api/auth/register', authLimiter, asyncRoute(async (req,res) => {
   const postalCode = String(req.body.postalCode || '').trim();
   const password = String(req.body.password || '');
   const name = [firstName, lastName].join(' ');
-  // The form intentionally has no business-name field; use the unique username for the workspace label.
   const businessName = username;
   const isValidBirthDate = value => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value > new Date().toISOString().slice(0,10)) return false;
@@ -281,13 +315,16 @@ app.post('/api/auth/register', authLimiter, asyncRoute(async (req,res) => {
   const valid = firstName && !/\s/.test(firstName) && firstName.length <= 80 &&
     lastName && !/\s/.test(lastName) && lastName.length <= 80 &&
     /^[a-z0-9_-]{3,30}$/.test(username) && isValidBirthDate(dateOfBirth) &&
-    /^[A-Z]{2}$/.test(country) && /^[1-9]\d{7,14}$/.test(mobileNumber) &&
+    SUPPORTED_PHONE_COUNTRIES.has(country) && mobileInput.length <= 40 && mobileNumber &&
     /^\S+@\S+\.\S+$/.test(email) && email.length <= 254 &&
     residentialAddress.length > 0 && residentialAddress.length <= 200 &&
     city.length > 0 && city.length <= 100 && stateRegion.length > 0 && stateRegion.length <= 100 &&
     postalCode.length > 0 && postalCode.length <= 24 && password.length >= 12;
-  if (!valid) return res.status(400).json({ error: 'Check the required registration fields. Passwords must be at least 12 characters.' });
-  if (String(req.body.securityAnswer || '').trim() !== '18') return res.status(400).json({ error: 'The security-check answer is incorrect.' });
+  if (!valid) return res.status(400).json({ error: 'Check the required registration fields. Passwords must be at least 12 characters, and the phone number must match the selected country.' });
+  const captcha = await verifySignupTurnstile(req);
+  if (!captcha.configured) return res.status(503).json({ error: 'Registration security check is not configured yet.' });
+  if (captcha.available === false) return res.status(503).json({ error: 'Registration security check is temporarily unavailable.' });
+  if (!captcha.valid) return res.status(400).json({ error: 'Complete the security check and try again.' });
   const client = await pool.connect();
   try {
     await client.query('BEGIN');

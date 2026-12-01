@@ -54,7 +54,11 @@ ADMIN_PASSWORD=<long-unique-password>
 ZIIROPAY_PUBLIC_KEY=<server-side-provider-key>
 ZIIROPAY_MODE=sandbox
 ZIIROPAY_BASE_URL=https://www.ziiropay.com/api
+TURNSTILE_SITE_KEY=your-turnstile-site-key
+TURNSTILE_SECRET_KEY=your-turnstile-secret-key
 ```
+
+Create a Cloudflare Turnstile widget for your deployed hostname and set both Turnstile values in Railway Variables. Registration stays disabled until both are configured; the secret is used only by the server and must never be committed to GitHub. See [Cloudflare's Turnstile setup](https://developers.cloudflare.com/turnstile/get-started/) and [official testing keys](https://developers.cloudflare.com/turnstile/troubleshooting/testing/).
 
 Do not commit `.env`. Do not put ZiiroPay credentials in `public/`, browser JavaScript, GitHub source, or screenshots. Use Railway Variables.
 
@@ -69,6 +73,8 @@ npm start
 ```
 
 Open `http://localhost:3000`.
+
+For signup, configure `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`; registration remains unavailable until both are set. The end-to-end scripts also need `TURNSTILE_TEST_RESPONSES` with a fresh, newline-separated token for each registration, generated using Cloudflare's [official testing keys](https://developers.cloudflare.com/turnstile/troubleshooting/testing/). Keep testing tokens and keys out of GitHub, and never use testing keys in production.
 
 ## Partner API
 

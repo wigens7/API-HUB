@@ -12,10 +12,14 @@ async function call(method, url, { body, headers = {}, cookie } = {}) {
  return { status: r.status, json, text, headers: r.headers };
 }
 const ctl = b => call('POST', STUB + '/__ctl', { body: b });
+async function nextTurnstileResponse() { const tokens = String(process.env.TURNSTILE_TEST_RESPONSES || '').split(/\s+/).filter(Boolean); const token = tokens.shift(); if (!token) throw new Error('Provide a fresh Turnstile test response for each registration.'); process.env.TURNSTILE_TEST_RESPONSES = tokens.join('\n'); return token; }
 async function mkBusiness(tag) {
- const r = await fetch(BASE + '/api/auth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Owner ' + tag, businessName: 'Biz ' + tag + sfx, email: `${tag}${sfx}@example.com`, password: 'Test-Password-12345' }) });
- const j = await r.json(); const cookie = r.headers.get('set-cookie').split(';')[0];
- return { cookie, id: j.business.id, email: `${tag}${sfx}@example.com` };
+ const email = tag + sfx + '@example.com';
+ const body = { firstName: 'Test', lastName: 'Owner', username: tag.toLowerCase() + sfx, dateOfBirth: '1990-01-01', country: 'HT', mobileNumber: '3456 7890', email, residentialAddress: '1 Rue Test', city: 'Port-au-Prince', stateRegion: 'Ouest', postalCode: 'HT6110', password: 'Test-Password-12345', 'cf-turnstile-response': await nextTurnstileResponse() };
+ const r = await fetch(BASE + '/api/auth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+ const j = await r.json(); if (!r.ok || !j.business || !j.user) throw new Error('Registration failed with HTTP ' + r.status);
+ const cookie = r.headers.get('set-cookie').split(';')[0];
+ return { cookie, id: j.business.id, email };
 }
 const KYC = { id_number: 'A1234567', phone_number: '50930000000', date_of_birth: '1990-01-01', dial_code: '+509', id_front_image: 'aGVsbG8=', line1: '1 Rue Test', state: 'Ouest', postal_code: 'HT6110', city: 'Port-au-Prince', country: 'HTI', id_type: 'passport', occupation: 'engineer', employment_status: 'employed', account_purpose: 'spending', annual_salary: '20000', expected_monthly_volume: '1000', place_of_birth: 'Port-au-Prince' };
 let n = 0; const idem = () => `test-key-${sfx}-${++n}-abcdef`;

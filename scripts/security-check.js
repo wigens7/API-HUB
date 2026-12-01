@@ -21,7 +21,10 @@ class Client {
 }
 const tag = Math.random().toString(36).slice(2, 8);
 const PW = 'Str0ng-Password-' + tag;
-async function register(name) { const c = new Client(); const r = await c.post('/api/auth/register', { name: name + ' Owner', businessName: name + ' Ltd', email: `${name.toLowerCase()}-${tag}@example.com`, password: PW }); if (r.status !== 201) throw new Error('register failed ' + JSON.stringify(r)); return { c, email: `${name.toLowerCase()}-${tag}@example.com`, bizId: r.data.business.id, userId: r.data.user.id }; }
+const turnstileResponses = String(process.env.TURNSTILE_TEST_RESPONSES || '').split(/\s+/).filter(Boolean);
+function nextTurnstileResponse(){ const token=turnstileResponses.shift(); if(!token) throw new Error('Provide a fresh Turnstile test response for each registration.'); return token; }
+function registrationData(name, includeCaptcha=true){ const slug=name.toLowerCase().replace(/[^a-z0-9_-]/g,'')+'-'+tag; const data={firstName:'Test',lastName:'Owner',username:slug,dateOfBirth:'1990-01-01',country:'HT',mobileNumber:'3456 7890',email:slug+'@example.com',residentialAddress:'1 Rue Test',city:'Port-au-Prince',stateRegion:'Ouest',postalCode:'HT6110',password:PW}; if(includeCaptcha)data['cf-turnstile-response']=nextTurnstileResponse(); return data; }
+async function register(name) { const c = new Client(); const data = registrationData(name); const r = await c.post('/api/auth/register', data); if (r.status !== 201) throw new Error('register failed ' + JSON.stringify(r)); return { c, email: data.email, bizId: r.data.business.id, userId: r.data.user.id }; }
 
 (async () => {
  const anon = new Client();
@@ -31,6 +34,9 @@ async function register(name) { const c = new Client(); const r = await c.post('
  r = await anon.get('/dashboard'); check('anonymous /dashboard redirects', r.status === 302);
  for (const p of ['/api/admin/businesses', '/api/admin/kyc', '/api/admin/api-keys', '/api/admin/transactions', '/api/admin/subscriptions', '/api/admin/audit', '/api/admin/dashboard', '/api/keys', '/api/dashboard']) { r = await anon.get(p); check(`anonymous GET ${p} -> 401`, r.status === 401, r.status); }
  r = await anon.get('/api/health'); check('health does not leak provider/database config', r.status === 200 && Object.keys(r.data).sort().join() === 'ok,service', JSON.stringify(r.data));
+ r = await anon.get('/api/auth/countries'); const haiti = r.data && r.data.countries && r.data.countries.find(country => country.code === 'HT'); check('country selector data includes Haiti +509', r.status === 200 && r.data.countries.length >= 195 && haiti && haiti.callingCode === '509');
+ r = await anon.get('/api/auth/config'); check('public auth config contains no secret field', r.status === 200 && Object.keys(r.data).sort().join() === 'turnstileEnabled,turnstileSiteKey' && !Object.keys(r.data).some(key => /secret/i.test(key)));
+ const missingCaptcha = registrationData('NoCaptcha',false); r = await anon.post('/api/auth/register', missingCaptcha); check('registration rejects missing CAPTCHA response', r.status === 400);
  r = await anon.get('/admin.html'); check('admin.html not served statically', r.status === 404, r.status);
  r = await anon.get('/views/admin.js'); check('views/ not served statically', r.status === 404, r.status);
  r = await anon.get('/server.js'); check('server source not served', r.status === 404, r.status);
@@ -63,7 +69,7 @@ async function register(name) { const c = new Client(); const r = await c.post('
  r = await anon.get('/api/admin/businesses', { headers: { authorization: 'Bearer ' + forged } }); check('forged admin JWT -> 401', r.status === 401);
  const none = Buffer.from('{"alg":"none","typ":"JWT"}').toString('base64url') + '.' + Buffer.from(JSON.stringify({ sub: A.userId, role: 'admin', iss: 'zytrelix' })).toString('base64url') + '.';
  r = await anon.get('/api/admin/businesses', { headers: { authorization: 'Bearer ' + none } }); check('alg=none JWT -> 401', r.status === 401);
- const privEsc = new Client(); r = await privEsc.post('/api/auth/register', { name: 'Eve', businessName: 'Eve', email: `eve-${tag}@example.com`, password: PW, role: 'admin' }); check('register ignores role=admin', r.status === 201 && r.data.user.role === 'business' && r.data.redirect === '/dashboard');
+ const privEsc = new Client(); const rolePayload = registrationData('Eve'); rolePayload.role = 'admin'; r = await privEsc.post('/api/auth/register', rolePayload); check('register ignores role=admin', r.status === 201 && r.data.user.role === 'business' && r.data.redirect === '/dashboard');
  r = await privEsc.get('/api/admin/businesses'); check('mass-assigned admin role gives no access', r.status === 403);
  r = await A.c.post('/api/keys', { label: 'x' }); check('pending business cannot create key', r.status === 403);
 
