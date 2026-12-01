@@ -7,7 +7,7 @@ let pass = 0, fail = 0;
 const ok = (c, name, extra = '') => { if (c) { pass++; console.log('  ok  ', name); } else { fail++; console.log('  FAIL', name, extra); } };
 const sfx = Date.now().toString(36);
 async function call(method, url, { body, headers = {}, cookie } = {}) {
- const r = await fetch(url, { method, headers: { 'content-type': 'application/json', ...(cookie ? { cookie, 'x-zytrelix-client': 'web' } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined });
+ const r = await fetch(url, { method, headers: { 'content-type': 'application/json', 'x-forwarded-for':'203.0.113.10', ...(cookie ? { cookie, 'x-zytrelix-client': 'web' } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined });
  const text = await r.text(); let json; try { json = JSON.parse(text); } catch { json = {}; }
  return { status: r.status, json, text, headers: r.headers };
 }
@@ -19,6 +19,8 @@ async function mkBusiness(tag) {
  const r = await fetch(BASE + '/api/auth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
  const j = await r.json(); if (!r.ok || !j.business || !j.user) throw new Error('Registration failed with HTTP ' + r.status);
  const cookie = r.headers.get('set-cookie').split(';')[0];
+ const chosen=await call('POST',BASE+'/api/subscription/checkout',{cookie,headers:{'Idempotency-Key':'starter-'+j.business.id},body:{plan:'starter',acceptedTerms:true,autoRenew:false}});
+ if(chosen.status!==201)throw new Error('Starter activation failed with HTTP '+chosen.status);
  return { cookie, id: j.business.id, email };
 }
 const KYC = { id_number: 'A1234567', phone_number: '50930000000', date_of_birth: '1990-01-01', dial_code: '+509', id_front_image: 'aGVsbG8=', line1: '1 Rue Test', state: 'Ouest', postal_code: 'HT6110', city: 'Port-au-Prince', country: 'HTI', id_type: 'passport', occupation: 'engineer', employment_status: 'employed', account_purpose: 'spending', annual_salary: '20000', expected_monthly_volume: '1000', place_of_birth: 'Port-au-Prince' };

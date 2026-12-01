@@ -5,11 +5,13 @@ const jwt = require('jsonwebtoken');
 const BASE = process.env.BASE || 'http://localhost:8080';
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 let failures = 0, passes = 0;
+let testClientNumber=0;
 const check = (name, ok, extra = '') => { ok ? passes++ : failures++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : '  ' + extra}`); };
 class Client {
- constructor() { this.cookie = ''; }
+ constructor() { this.cookie = ''; this.testIp='192.0.2.'+(++testClientNumber); }
  async req(method, url, body, opts = {}) {
-  const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+  // Simulate independent clients behind the configured trusted proxy, not one rate-limited IP.
+  const headers = { 'Content-Type': 'application/json', 'X-Forwarded-For':this.testIp, ...(opts.headers || {}) };
   if (this.cookie) headers.cookie = this.cookie;
   if (opts.csrf !== false && method !== 'GET' && !opts.apiKey) headers['X-Zytrelix-Client'] = 'web';
   const res = await fetch(BASE + url, { method, headers, body: body ? JSON.stringify(body) : undefined, redirect: 'manual' });
@@ -54,6 +56,11 @@ async function register(name) { const c = new Client(); const data = await regis
 
  console.log('--- business registration and login');
  const A = await register('Alpha'), B = await register('Bravo');
+ r = await A.c.post('/api/business/verification', {}); check('business submission requires an active subscription', r.status === 402);
+ for(const account of [A,B]){
+  r = await account.c.post('/api/subscription/checkout',{plan:'starter',acceptedTerms:true,autoRenew:false},{headers:{'Idempotency-Key':'starter-'+account.bizId}});
+  check('business activates Starter before verification',r.status===201&&r.data.subscription.active);
+ }
  r = await A.c.get('/dashboard'); check('business user can open /dashboard', r.status === 200 && /Zytrelix/.test(r.data) && !/page-businesses/.test(r.data));
  r = await A.c.get('/admin'); check('business user /admin -> 403', r.status === 403 && !/Admin overview/.test(r.data), r.status);
  r = await A.c.get('/admin/assets/admin.js'); check('business user cannot download admin.js', r.status === 403 && !/loadBusinesses/.test(String(r.data)));

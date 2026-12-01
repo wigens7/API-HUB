@@ -1,3 +1,57 @@
+# Subscription plans and USD-wallet activation
+
+The dashboard offers Starter ($0/month, 200 card creations), Growth ($50/month,
+5,000), Scale ($100/month, unlimited), and Pro ($500/month, unlimited).
+These limits apply per subscription billing month to the currently supported card
+creation API; pending/unknown operations reserve a slot, failed operations do not.
+
+The onboarding order is **activate a plan → submit business verification →
+admin approval → production credentials**. Even Starter must be explicitly
+activated. Subscription and business approval are separate checks.
+
+- `GET /api/subscription` returns the catalogue, current plan, period, wallet
+  balance, card usage and the authenticated business's receipts.
+- `POST /api/subscription/checkout` accepts `plan`, `acceptedTerms: true` and
+  `autoRenew` (boolean), plus an `Idempotency-Key` header. Prices are server-owned;
+  clients cannot select a different business, amount, or currency.
+- Paid activation atomically debits the existing USD ledger and creates a
+  receipt. A wallet lock serializes activation, card funding and renewal.
+  An active plan cannot be charged again or changed mid-period.
+- Auto-renew is **off by default** and requires explicit customer consent.
+  `PATCH /api/subscription/renewal` with `{ "enabled": false }` stops future
+  renewal but preserves access through the paid period. Customers can enable it
+  for an active plan after confirming the monthly wallet deduction.
+- The app checks renewals every minute. Insufficient balance pauses access and
+  retries after funds arrive; suspended businesses are not charged. Restarts do
+  not create duplicate payments and missed months are never billed retroactively.
+- API credentials, business-submission endpoints and card creation enforce the
+  active period server-side. The billing SQL role is separate from the ordinary
+  tenant role; tenants retain read-only subscription/receipt access.
+
+**Rollout:** startup migrates legacy `free`/`enterprise` names to `starter`/`pro`.
+Legacy records are not opted into wallet charges. Accounts without an explicitly
+activated billing period must choose a plan (including free Starter) before the
+new access checks permit business submission or partner-API use. Admin grants
+remain complimentary for one month and never enable auto-renew automatically.
+
+The supplied per-card/funding fee schedule is displayed in the plan catalogue
+and is **separate** from subscription debits. This change does not add a second
+card-service fee debit, change provider transaction charges, implement new
+non-reloadable card products, or invent unspecified rate-limit tiers. Those
+services depend on the provider's supported API and commercial configuration.
+
+Validation:
+
+```sh
+npm run check
+npm run test:subscription-ui
+node scripts/cardholder-ui-check.js
+TEST_DATABASE_URL=postgresql://localhost/zy_subscription_test npm run test:subscription
+```
+
+The integration test refuses non-local or non-`*_subscription_test` databases.
+It initializes the schema and must only run against a disposable test database.
+
 # ZYTRELIX API Infrastructure
 
 A multi-tenant Node.js + Express + PostgreSQL API Hub for businesses integrating with ZiiroPay card/KYC services. The frontend is plain HTML, CSS and JavaScript under `public/`.
