@@ -12,10 +12,10 @@ async function call(method, url, { body, headers = {}, cookie } = {}) {
  return { status: r.status, json, text, headers: r.headers };
 }
 const ctl = b => call('POST', STUB + '/__ctl', { body: b });
-async function nextTurnstileResponse() { const tokens = String(process.env.TURNSTILE_TEST_RESPONSES || '').split(/\s+/).filter(Boolean); const token = tokens.shift(); if (!token) throw new Error('Provide a fresh Turnstile test response for each registration.'); process.env.TURNSTILE_TEST_RESPONSES = tokens.join('\n'); return token; }
 async function mkBusiness(tag) {
  const email = tag + sfx + '@example.com';
- const body = { firstName: 'Test', lastName: 'Owner', username: tag.toLowerCase() + sfx, dateOfBirth: '1990-01-01', country: 'HT', mobileNumber: '3456 7890', email, residentialAddress: '1 Rue Test', city: 'Port-au-Prince', stateRegion: 'Ouest', postalCode: 'HT6110', password: 'Test-Password-12345', 'cf-turnstile-response': await nextTurnstileResponse() };
+ const challenge = await call('GET', BASE + '/api/auth/challenge'); const match = challenge.json && /^What is (\d+) \+ (\d+)\?$/.exec(challenge.json.question || ''); if (challenge.status !== 200 || !challenge.json.challengeId || !match) throw new Error('Could not load signup challenge');
+ const body = { firstName: 'Test', lastName: 'Owner', username: tag.toLowerCase() + sfx, dateOfBirth: '1990-01-01', country: 'HT', mobileNumber: '3456 7890', email, residentialAddress: '1 Rue Test', city: 'Port-au-Prince', stateRegion: 'Ouest', postalCode: 'HT6110', password: 'Test-Password-12345', challengeId: challenge.json.challengeId, securityAnswer: String(Number(match[1]) + Number(match[2])) };
  const r = await fetch(BASE + '/api/auth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
  const j = await r.json(); if (!r.ok || !j.business || !j.user) throw new Error('Registration failed with HTTP ' + r.status);
  const cookie = r.headers.get('set-cookie').split(';')[0];

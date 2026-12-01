@@ -55,7 +55,7 @@
         </section>
         <section class="form-section security-section" aria-labelledby="checkHeading">
           <div class="section-heading"><span class="section-number">05</span><div><h2 id="checkHeading">Security Check</h2><p>Complete the verification before creating your account.</p></div></div>
-          <div id="turnstileWidget" class="turnstile-panel"></div><p id="captchaStatus" class="security-status" role="status" aria-live="polite">Loading security check…</p><input type="hidden" name="cf-turnstile-response" id="captchaResponse" autocomplete="off">
+          <div id="securityQuestion" class="security-question" role="status" aria-live="polite">Loading a new question…</div><label class="field-span-2">Your answer *<input id="securityAnswer" name="securityAnswer" type="number" required inputmode="numeric" min="0" max="100" step="1" autocomplete="off" placeholder="Enter your answer"></label><input type="hidden" name="challengeId" id="signupChallengeId"><p id="challengeStatus" class="security-status" role="status" aria-live="polite">A new question is generated each time you open registration.</p>
         </section>
         <button id="registerSubmit" class="btn primary full" type="submit" disabled>Create account</button>
       </form>
