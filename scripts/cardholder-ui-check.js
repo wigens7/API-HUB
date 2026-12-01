@@ -27,6 +27,7 @@ async function checkDashboard(source, html, countryMode = 'success') {
   },toast:()=>{},esc:s=>String(s),date:()=>'',setRows:()=>{},location:{origin:'https://example.test'},console
  };
  vm.createContext(sandbox);
+ vm.runInContext(fs.readFileSync('views/subscription.js','utf8'),sandbox);
  vm.runInContext(source,sandbox);
  const click=nodes.get('#createCardholderBtn').handlers.click;
  assert.equal(typeof click,'function','Cardholder click handler must be registered');

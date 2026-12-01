@@ -7,10 +7,15 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "check": "node --check server.js && node --check public/auth.js && node --check views/dashboard.js && node --check views/admin.js && node --check scripts/security-check.js && node --check scripts/finance-check.js"
+    "check": "node --check server.js && node --check lib/subscriptions.js && node --check lib/schema.js && node --check lib/finance.js && node --check public/auth.js && node --check views/dashboard.js && node --check views/subscription.js && node --check views/admin.js && node --check scripts/security-check.js && node --check scripts/finance-check.js && node --check scripts/subscription-check.js && node --check scripts/subscription-ui-check.js",
+    "test:subscription": "node scripts/subscription-check.js",
+    "test:subscription-ui": "node scripts/subscription-ui-check.js"
   },
   "engines": {
     "node": ">=20"
+  },
+  "devDependencies": {
+    "jsdom": "^26.1.0"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

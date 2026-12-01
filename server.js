@@ -12,6 +12,7 @@ const isoCountries = require('i18n-iso-countries');
 const { pool, scoped, UUID_RE } = require('./lib/db');
 const { providerRequest, redactProvider, P, configured: providerConfigured, PROVIDER_MODE: providerModeFn } = require('./lib/provider');
 const F = require('./lib/finance');
+const S = require('./lib/subscriptions');
 const { financeSchema, financeTenantRows, financeSecurityGrants } = require('./lib/schema');
 const registerWallet = require('./routes/wallet');
 const partnerRouter = require('./routes/partner');
@@ -26,7 +27,7 @@ const COOKIE_NAME = 'zy_session';
 const SESSION_HOURS = 12;
 const SUPPORTED_PHONE_COUNTRIES = new Set(getCountries());
 const COUNTRY_NAMES = new Intl.DisplayNames(['en'], { type: 'region' });
-const PLANS = ['free', 'starter', 'growth', 'enterprise'];
+const PLANS = S.PLANS.map(p=>p.id);
 const SUBSCRIPTION_STATUSES = ['active', 'paused', 'cancelled'];
 
 app.disable('x-powered-by');
@@ -126,8 +127,8 @@ CREATE TABLE IF NOT EXISTS api_usage (
 );
 CREATE TABLE IF NOT EXISTS subscriptions (
  business_id UUID PRIMARY KEY REFERENCES businesses(id) ON DELETE CASCADE,
- plan TEXT NOT NULL DEFAULT 'free' CHECK (plan IN ('free','starter','growth','enterprise')),
- status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused','cancelled')),
+  plan TEXT NOT NULL DEFAULT 'starter' CHECK (plan IN ('starter','growth','scale','pro')),
+  status TEXT NOT NULL DEFAULT 'paused' CHECK (status IN ('active','paused','cancelled')),
  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 INSERT INTO subscriptions (business_id) SELECT id FROM businesses ON CONFLICT DO NOTHING;
@@ -244,11 +245,11 @@ function guardPage(role) {
 async function requireApiKey(req,res,next) {
  const raw = req.get('x-api-key') || ''; if (!raw) return res.status(401).json({ error: 'X-API-Key header is required.' });
  try {
-  const result = await pool.query(`SELECT k.id AS key_id,k.business_id,k.environment,b.status AS business_status,COALESCE(s.status,'active') AS subscription_status,v.status AS verification_status FROM api_keys k JOIN businesses b ON b.id=k.business_id LEFT JOIN subscriptions s ON s.business_id=k.business_id LEFT JOIN business_verifications v ON v.business_id=k.business_id WHERE k.key_hash=$1 AND k.revoked_at IS NULL`, [hashKey(raw)]);
+  const result = await pool.query(`SELECT k.id AS key_id,k.business_id,k.environment,b.status AS business_status,s.status AS subscription_status,s.plan AS subscription_plan,s.selected_at,s.period_end,v.status AS verification_status FROM api_keys k JOIN businesses b ON b.id=k.business_id LEFT JOIN subscriptions s ON s.business_id=k.business_id LEFT JOIN business_verifications v ON v.business_id=k.business_id WHERE k.key_hash=$1 AND k.revoked_at IS NULL`, [hashKey(raw)]);
   if (!result.rowCount) return res.status(401).json({ error: 'Invalid API key.' });
   const row = result.rows[0]; if (row.business_status !== 'active') return res.status(403).json({ error: 'Business account is not active.' });
   if (row.environment === 'production' && row.verification_status !== 'approved') return res.status(403).json({ error: 'Business verification is required before using production API keys.' });
-  if (row.subscription_status !== 'active') return res.status(403).json({ error: `Subscription is ${row.subscription_status}. Contact support.` });
+  if (!S.isActive({plan:row.subscription_plan,status:row.subscription_status,selected_at:row.selected_at,period_end:row.period_end})) return res.status(403).json({ error: 'An active subscription is required. Choose or renew a plan in your dashboard.' });
   if (row.environment !== PROVIDER_MODE) return res.status(403).json({ error: `This API key is for ${row.environment}, but provider mode is ${PROVIDER_MODE}.` });
   req.partner = { businessId: row.business_id, apiKeyId: row.key_id, environment: row.environment };
   await scoped({ businessId: row.business_id }, c => c.query('UPDATE api_keys SET last_used_at=NOW() WHERE id=$1', [row.key_id])); next();
@@ -257,8 +258,8 @@ async function requireApiKey(req,res,next) {
 async function initDb() {
  if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required. Add a PostgreSQL database and set DATABASE_URL.');
  if (!JWT_SECRET || JWT_SECRET.length < 32) throw new Error('JWT_SECRET must be at least 32 characters.');
- await pool.query(schema + financeSchema);
- await pool.query(security);
+ await pool.query(schema + financeSchema + S.schema);
+ await pool.query(security + S.security);
  const adminEmail = (process.env.ADMIN_EMAIL || '').toLowerCase().trim();
  if (adminEmail && process.env.ADMIN_PASSWORD) {
   if (process.env.ADMIN_PASSWORD.length < 12) throw new Error('ADMIN_PASSWORD must be at least 12 characters.');
@@ -277,7 +278,7 @@ app.get(['/', '/login'], pageSession, (req, res) => { res.set('Cache-Control', '
 app.get('/admin', pageSession, guardPage('admin'), sendView('admin.html'));
 app.get('/admin/assets/:file', pageSession, guardPage('admin'), (req, res) => { const f = { 'admin.js': 'admin.js' }[req.params.file]; if (!f) return res.status(404).end(); res.sendFile(path.join(__dirname, 'views', f)); });
 app.get('/dashboard', pageSession, guardPage('business'), sendView('dashboard.html'));
-app.get('/dashboard/assets/:file', pageSession, guardPage('business'), (req, res) => { const f = { 'dashboard.js': 'dashboard.js' }[req.params.file]; if (!f) return res.status(404).end(); res.sendFile(path.join(__dirname, 'views', f)); });
+app.get('/dashboard/assets/:file', pageSession, guardPage('business'), (req, res) => { const f = { 'dashboard.js': 'dashboard.js', 'subscription.js':'subscription.js' }[req.params.file]; if (!f) return res.status(404).end(); res.sendFile(path.join(__dirname, 'views', f)); });
 
 // ---------- public / auth ----------
 app.get('/api/health', (_req,res) => res.json({ ok: true, service: 'Zytrelix API Hub' }));
@@ -373,14 +374,15 @@ app.get('/api/auth/me', requireAuth, asyncRoute(async (req,res) => {
 
 // ---------- business dashboard API (own tenant only, enforced again by row-level security) ----------
 const biz = [requireAuth, requireBusiness];
-const requireActiveBusiness = asyncRoute(async(req,res,next)=>{const q=await tenantDb(req,c=>c.query('SELECT status FROM businesses WHERE id=$1',[req.auth.businessId]));if(!q.rowCount||q.rows[0].status!=='active')return res.status(403).json({error:'Your business must be approved before onboarding cardholders.'});next();});
+const requireSubscription = asyncRoute(async(req,res,next)=>{await tenantDb(req,c=>S.requireActive(c,req.auth.businessId));next();});
+const requireActiveBusiness = asyncRoute(async(req,res,next)=>{const q=await tenantDb(req,c=>c.query('SELECT status FROM businesses WHERE id=$1',[req.auth.businessId]));if(!q.rowCount||q.rows[0].status!=='active')return res.status(403).json({error:'Your business must be approved before onboarding cardholders.'});await tenantDb(req,c=>S.requireActive(c,req.auth.businessId));next();});
 app.get('/api/dashboard', biz, asyncRoute(async (req,res) => {
  const id = req.auth.businessId;
- const r = await tenantDb(req, async c => { const [b,keys,kyc,cards,tx,usage,sub] = await Promise.all([c.query('SELECT name,status FROM businesses WHERE id=$1',[id]),c.query('SELECT COUNT(*)::int AS total FROM api_keys WHERE business_id=$1 AND revoked_at IS NULL',[id]),c.query('SELECT COUNT(*)::int AS total,COUNT(*) FILTER (WHERE status ILIKE $2)::int AS approved FROM kyc_submissions WHERE business_id=$1',[id,'%approved%']),c.query('SELECT COUNT(*)::int AS total FROM cards WHERE business_id=$1',[id]),c.query('SELECT COUNT(*)::int AS total FROM transactions WHERE business_id=$1',[id]),c.query("SELECT COUNT(*)::int AS total FROM api_usage WHERE business_id=$1 AND created_at > NOW()-INTERVAL '30 days'",[id]),c.query('SELECT plan,status FROM subscriptions WHERE business_id=$1',[id])]); return { b, keys, kyc, cards, tx, usage, sub }; });
- res.json({role:'business',business:r.b.rows[0],providerMode:PROVIDER_MODE,subscription:r.sub.rows[0]||null,stats:{keys:r.keys.rows[0].total,kyc:r.kyc.rows[0],cards:r.cards.rows[0].total,transactions:r.tx.rows[0].total,requests30d:r.usage.rows[0].total}});
+ const r = await tenantDb(req, async c => { const [b,keys,kyc,cards,tx,usage,sub] = await Promise.all([c.query('SELECT name,status FROM businesses WHERE id=$1',[id]),c.query('SELECT COUNT(*)::int AS total FROM api_keys WHERE business_id=$1 AND revoked_at IS NULL',[id]),c.query('SELECT COUNT(*)::int AS total,COUNT(*) FILTER (WHERE status ILIKE $2)::int AS approved FROM kyc_submissions WHERE business_id=$1',[id,'%approved%']),c.query('SELECT COUNT(*)::int AS total FROM cards WHERE business_id=$1',[id]),c.query('SELECT COUNT(*)::int AS total FROM transactions WHERE business_id=$1',[id]),c.query("SELECT COUNT(*)::int AS total FROM api_usage WHERE business_id=$1 AND created_at > NOW()-INTERVAL '30 days'",[id]),c.query('SELECT * FROM subscriptions WHERE business_id=$1',[id])]); return { b, keys, kyc, cards, tx, usage, sub }; });
+ res.json({role:'business',business:r.b.rows[0],providerMode:PROVIDER_MODE,subscription:S.view(r.sub.rows[0]),stats:{keys:r.keys.rows[0].total,kyc:r.kyc.rows[0],cards:r.cards.rows[0].total,transactions:r.tx.rows[0].total,requests30d:r.usage.rows[0].total}});
 }));
 app.get('/api/keys', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query('SELECT id,label,key_prefix,environment,last_used_at,created_at,revoked_at FROM api_keys WHERE business_id=$1 ORDER BY created_at DESC',[req.auth.businessId]));res.json({keys:q.rows});}));
-app.post('/api/keys', biz, asyncRoute(async(req,res)=>{const label=String(req.body.label||'').trim().slice(0,80);const environment= req.body.environment==='production'?'production':'sandbox';if(!label)return res.status(400).json({error:'API key name is required.'});
+app.post('/api/keys', biz, requireSubscription, asyncRoute(async(req,res)=>{const label=String(req.body.label||'').trim().slice(0,80);const environment= req.body.environment==='production'?'production':'sandbox';if(!label)return res.status(400).json({error:'API key name is required.'});
  const raw=`zy_${environment==='sandbox'?'test':'live'}_${crypto.randomBytes(24).toString('hex')}`;
  const out=await tenantDb(req,async c=>{const b=await c.query('SELECT status FROM businesses WHERE id=$1',[req.auth.businessId]);if(!b.rowCount||b.rows[0].status!=='active')return {error:'Your business must be approved before creating API keys.'};if(environment==='production'){const v=await c.query('SELECT status FROM business_verifications WHERE business_id=$1',[req.auth.businessId]);if(!v.rowCount||v.rows[0].status!=='approved')return {error:'Business verification is required before creating production API keys.'};}if(environment!==PROVIDER_MODE)return {error:`${environment} API keys are unavailable while provider mode is ${PROVIDER_MODE}.`};const q=await c.query('INSERT INTO api_keys(business_id,label,key_prefix,key_hash,environment) VALUES($1,$2,$3,$4,$5) RETURNING id,label,key_prefix,environment,created_at',[req.auth.businessId,label,raw.slice(0,15),hashKey(raw),environment]);await auditEvent(c,req.auth,'api_key.created',{keyId:q.rows[0].id,environment},req.ip);return {key:q.rows[0]};});
  if(out.error)return res.status(403).json({error:out.error});res.status(201).json({key:out.key,secret:raw,warning:'Copy this key now. It will not be shown again.'});}));
@@ -461,7 +463,20 @@ app.use('/api/wallet', biz, walletRouter);
 app.get('/api/cards', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query('SELECT c.id,e.public_id AS customer_id,c.cardholder_name,c.last_four,c.brand,c.status,c.provider_balance AS balance,c.currency,c.created_at FROM cards c LEFT JOIN end_users e ON e.id=c.end_user_id WHERE c.business_id=$1 ORDER BY c.created_at DESC LIMIT 100',[req.auth.businessId]));res.json({cards:q.rows});}));
 app.get('/api/transactions', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query('SELECT id,provider_reference,type,amount,currency,status,created_at FROM transactions WHERE business_id=$1 ORDER BY created_at DESC LIMIT 100',[req.auth.businessId]));res.json({transactions:q.rows});}));
 app.get('/api/activity', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query('SELECT method,path,status_code,duration_ms,created_at FROM api_usage WHERE business_id=$1 ORDER BY created_at DESC LIMIT 100',[req.auth.businessId]));res.json({activity:q.rows});}));
-app.get('/api/subscription', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query('SELECT plan,status,updated_at FROM subscriptions WHERE business_id=$1',[req.auth.businessId]));res.json({subscription:q.rows[0]||null});}));
+app.get('/api/subscription', biz, asyncRoute(async(req,res)=>{
+ const result=await tenantDb(req,async c=>{
+  const row=(await c.query('SELECT * FROM subscriptions WHERE business_id=$1',[req.auth.businessId])).rows[0];
+  const balance=await F.balanceOf(c,req.auth.businessId);
+  const used=row&&row.period_start?(await c.query("SELECT COUNT(*)::int AS n FROM card_operations WHERE business_id=$1 AND op_type='create' AND status IN ('pending','unknown','succeeded') AND created_at>=$2 AND created_at<$3",[req.auth.businessId,row.period_start,row.period_end])).rows[0].n:0;
+  const payments=(await c.query('SELECT id,plan,amount_cents,period_start,period_end,created_at FROM subscription_payments WHERE business_id=$1 ORDER BY created_at DESC LIMIT 12',[req.auth.businessId])).rows;
+  return {subscription:S.view(row),walletBalance:Number(balance).toFixed(2),cardsUsed:used,payments};
+ });res.set('Cache-Control','no-store').json({...result,plans:S.PLANS});
+}));
+app.post('/api/subscription/checkout', biz, asyncRoute(async(req,res)=>{
+ const result=await S.checkout(req.auth.businessId,{plan:req.body.plan,idempotencyKey:req.get('Idempotency-Key'),acceptedTerms:req.body.acceptedTerms,autoRenew:req.body.autoRenew});
+ res.status(result.replay||result.alreadyActive?200:201).json(result);
+}));
+app.patch('/api/subscription/renewal', biz, asyncRoute(async(req,res)=>{res.json({subscription:await S.setRenewal(req.auth.businessId,req.body.enabled)});}));
 
 // ---------- admin API (admin role only; every route passes requireAuth then requireAdmin) ----------
 app.get('/api/business/verification', biz, asyncRoute(async(req,res)=>{
@@ -487,7 +502,7 @@ function parseBusinessCertificate(upload){
  if(!mime||extensions[ext]!==mime)return {error:'The file contents do not match a supported PDF, JPG, JPEG, or PNG file.'};
  return {name,mime,size:data.length,data};
 }
-app.post('/api/business/verification', biz, verificationSubmitLimiter, asyncRoute(async(req,res)=>{
+app.post('/api/business/verification', biz, requireSubscription, verificationSubmitLimiter, asyncRoute(async(req,res)=>{
  const businessName=String(req.body.businessName||'').trim();
  const country=String(req.body.countryOfIncorporation||'').trim().toUpperCase();
  const websiteUrl=String(req.body.websiteUrl||'').trim();
@@ -498,7 +513,16 @@ app.post('/api/business/verification', biz, verificationSubmitLimiter, asyncRout
  const certificate=parseBusinessCertificate(req.body.certificate);
  if(certificate.error)return res.status(400).json({error:certificate.error});
  const verification=await tenantDb(req,async c=>{
-  const q=await c.query("INSERT INTO business_verifications(business_id,business_name,country_of_incorporation,website_url,founder_full_name,founder_email,certificate_name,certificate_mime,certificate_size,certificate_data,status,submitted_at,reviewed_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending',NOW(),NULL) ON CONFLICT (business_id) DO UPDATE SET business_name=EXCLUDED.business_name,country_of_incorporation=EXCLUDED.country_of_incorporation,website_url=EXCLUDED.website_url,founder_full_name=EXCLUDED.founder_full_name,founder_email=EXCLUDED.founder_email,certificate_name=EXCLUDED.certificate_name,certificate_mime=EXCLUDED.certificate_mime,certificate_size=EXCLUDED.certificate_size,certificate_data=EXCLUDED.certificate_data,status='pending',submitted_at=NOW(),reviewed_at=NULL WHERE business_verifications.status <> 'approved' RETURNING status,submitted_at,certificate_name,certificate_size",[req.auth.businessId,businessName,country,websiteUrl,founderFullName,founderEmail,certificate.name,certificate.mime,certificate.size,certificate.data]);
+  await S.requireActive(c,req.auth.businessId);
+  await c.query("SELECT pg_advisory_xact_lock(hashtextextended('business-verification:'||$1,0))",[req.auth.businessId]);
+  const existing=await c.query('SELECT status FROM business_verifications WHERE business_id=$1 FOR UPDATE',[req.auth.businessId]);
+  if(existing.rows[0]?.status==='approved')return null;
+  const values=[req.auth.businessId,businessName,country,websiteUrl,founderFullName,founderEmail,certificate.name,certificate.mime,certificate.size,certificate.data];
+  // Avoid ON CONFLICT ... EXCLUDED.certificate_data: it would require granting tenants
+  // SELECT on the private certificate bytes. Only the admin role can read that column.
+  const q=existing.rowCount
+   ?await c.query("UPDATE business_verifications SET business_name=$2,country_of_incorporation=$3,website_url=$4,founder_full_name=$5,founder_email=$6,certificate_name=$7,certificate_mime=$8,certificate_size=$9,certificate_data=$10,status='pending',submitted_at=NOW(),reviewed_at=NULL WHERE business_id=$1 RETURNING status,submitted_at,certificate_name,certificate_size",values)
+   :await c.query("INSERT INTO business_verifications(business_id,business_name,country_of_incorporation,website_url,founder_full_name,founder_email,certificate_name,certificate_mime,certificate_size,certificate_data,status,submitted_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending',NOW()) RETURNING status,submitted_at,certificate_name,certificate_size",values);
   if(q.rowCount)await auditEvent(c,req.auth,'business.verification_submitted',{countryOfIncorporation:country,certificateSize:certificate.size},req.ip);
   return q.rows[0]||null;
  });
@@ -532,8 +556,26 @@ admin.patch('/kyc/:id', asyncRoute(async(req,res)=>{const decision=req.body.deci
 admin.get('/api-keys', asyncRoute(async(req,res)=>{const q=await adminDb(req,c=>c.query(`SELECT k.id,k.business_id,b.name AS business_name,k.label,k.key_prefix,k.environment,k.last_used_at,k.created_at,k.revoked_at FROM api_keys k JOIN businesses b ON b.id=k.business_id ORDER BY k.created_at DESC LIMIT 300`));res.json({keys:q.rows});}));
 admin.delete('/api-keys/:id', asyncRoute(async(req,res)=>{if(!UUID_RE.test(req.params.id))return res.status(404).json({error:'Active API key not found.'});const q=await adminDb(req,async c=>{const r=await c.query('UPDATE api_keys SET revoked_at=NOW() WHERE id=$1 AND revoked_at IS NULL RETURNING id,business_id',[req.params.id]);if(r.rowCount)await auditEvent(c,{sub:req.auth.sub,businessId:r.rows[0].business_id},'api_key.revoked_by_admin',{keyId:req.params.id},req.ip);return r;});if(!q.rowCount)return res.status(404).json({error:'Active API key not found.'});res.json({ok:true});}));
 admin.get('/transactions', asyncRoute(async(req,res)=>{const q=await adminDb(req,c=>c.query(`SELECT t.id,t.business_id,b.name AS business_name,t.provider_reference,t.type,t.amount,t.currency,t.status,t.created_at FROM transactions t JOIN businesses b ON b.id=t.business_id ORDER BY t.created_at DESC LIMIT 300`));res.json({transactions:q.rows});}));
-admin.get('/subscriptions', asyncRoute(async(req,res)=>{const q=await adminDb(req,c=>c.query(`SELECT b.id AS business_id,b.name AS business_name,b.status AS business_status,COALESCE(s.plan,'free') AS plan,COALESCE(s.status,'active') AS status,s.updated_at FROM businesses b LEFT JOIN subscriptions s ON s.business_id=b.id ORDER BY b.created_at DESC`));res.json({subscriptions:q.rows,plans:PLANS,statuses:SUBSCRIPTION_STATUSES});}));
-admin.patch('/subscriptions/:businessId', asyncRoute(async(req,res)=>{const {plan,status}=req.body;if(!UUID_RE.test(req.params.businessId))return res.status(404).json({error:'Business not found.'});if(plan!==undefined&&!PLANS.includes(plan))return res.status(400).json({error:'Invalid plan.'});if(status!==undefined&&!SUBSCRIPTION_STATUSES.includes(status))return res.status(400).json({error:'Invalid subscription status.'});if(plan===undefined&&status===undefined)return res.status(400).json({error:'plan or status is required.'});const q=await adminDb(req,async c=>{const b=await c.query('SELECT id FROM businesses WHERE id=$1',[req.params.businessId]);if(!b.rowCount)return b;const r=await c.query(`INSERT INTO subscriptions(business_id,plan,status) VALUES($1,COALESCE($2,'free'),COALESCE($3,'active')) ON CONFLICT (business_id) DO UPDATE SET plan=COALESCE($2,subscriptions.plan),status=COALESCE($3,subscriptions.status),updated_at=NOW() RETURNING business_id,plan,status`,[req.params.businessId,plan??null,status??null]);await auditEvent(c,{sub:req.auth.sub,businessId:req.params.businessId},'subscription.updated',{plan,status},req.ip);return r;});if(!q.rowCount)return res.status(404).json({error:'Business not found.'});res.json({subscription:q.rows[0]});}));
+admin.get('/subscriptions', asyncRoute(async(req,res)=>{const q=await adminDb(req,c=>c.query(`SELECT b.id AS business_id,b.name AS business_name,b.status AS business_status,COALESCE(s.plan,'starter') AS plan,CASE WHEN s.status='active' AND (s.selected_at IS NULL OR s.period_end<=NOW()) THEN 'paused' ELSE COALESCE(s.status,'paused') END AS status,s.period_end,s.auto_renew,s.updated_at FROM businesses b LEFT JOIN subscriptions s ON s.business_id=b.id ORDER BY b.created_at DESC`));res.json({subscriptions:q.rows,plans:PLANS,statuses:SUBSCRIPTION_STATUSES});}));
+admin.patch('/subscriptions/:businessId', asyncRoute(async(req,res)=>{
+ const {plan,status}=req.body;
+ if(!UUID_RE.test(req.params.businessId))return res.status(404).json({error:'Business not found.'});
+ if(plan!==undefined&&!PLANS.includes(plan))return res.status(400).json({error:'Invalid plan.'});
+ if(status!==undefined&&!SUBSCRIPTION_STATUSES.includes(status))return res.status(400).json({error:'Invalid subscription status.'});
+ if(plan===undefined&&status===undefined)return res.status(400).json({error:'plan or status is required.'});
+ const row=await adminDb(req,async c=>{
+  const business=await c.query('SELECT id FROM businesses WHERE id=$1',[req.params.businessId]);if(!business.rowCount)return null;
+  // Same lock order as checkout/renewals. Admin grants are complimentary, never auto-charged.
+  await c.query('SELECT 1 FROM wallets WHERE business_id=$1 FOR UPDATE',[req.params.businessId]);
+  await c.query("INSERT INTO subscriptions(business_id) VALUES($1) ON CONFLICT DO NOTHING",[req.params.businessId]);
+  const current=(await c.query('SELECT * FROM subscriptions WHERE business_id=$1 FOR UPDATE',[req.params.businessId])).rows[0];
+  const granting=status==='active',now=new Date();
+  const q=await c.query('UPDATE subscriptions SET plan=$2,status=$3,auto_renew=FALSE,selected_at=$4,period_start=$5,period_end=$6,updated_at=NOW() WHERE business_id=$1 RETURNING *',[req.params.businessId,plan??current.plan,status??current.status,granting?(current.selected_at||now):current.selected_at,granting?now:current.period_start,granting?S.addMonth(now):current.period_end]);
+  await auditEvent(c,{sub:req.auth.sub,businessId:req.params.businessId},'subscription.updated',{plan,status,complimentary:granting},req.ip);return q.rows[0];
+ });
+ if(!row)return res.status(404).json({error:'Business not found.'});
+ res.json({subscription:S.view(row)});
+}));
 admin.get('/audit', asyncRoute(async(req,res)=>{const q=await adminDb(req,c=>c.query('SELECT id,business_id,actor_user_id,action,details,ip,created_at FROM audit_logs ORDER BY created_at DESC LIMIT 150'));res.json({logs:q.rows});}));
 // ---- finance admin (admin role only) ----
 admin.get('/finance', asyncRoute(async (req,res) => {
@@ -582,5 +624,5 @@ app.all(['/api/*', '/v1/*'], (_req, res) => res.status(404).json({ error: 'Not f
 app.use((req, res) => res.status(404).type('text').send('Not found'));
 app.use((err,req,res,_next)=>{console.error('Request failed:',err.message);if(res.headersSent)return;const extra={};if(err.status)for(const k of ['missing','balance','supported','operation_id'])if(err[k]!==undefined)extra[k]=err[k];res.status(err.status||500).json({error:err.status?err.message:'Internal server error.',...extra});});
 
-if (require.main === module) initDb().then(()=>{F.startReconciler();return app.listen(PORT,()=>console.log(`Zytrelix API Hub listening on ${PORT}; provider mode=${PROVIDER_MODE}`))}).catch(err=>{console.error('Startup failed:',err);process.exit(1);});
+if (require.main === module) initDb().then(()=>{F.startReconciler();S.startRenewals();return app.listen(PORT,()=>console.log(`Zytrelix API Hub listening on ${PORT}; provider mode=${PROVIDER_MODE}`))}).catch(err=>{console.error('Startup failed:',err);process.exit(1);});
 module.exports = { app, initDb, pool };
