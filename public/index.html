@@ -19,13 +19,47 @@
         <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
         <button class="btn primary full" type="submit">Sign in</button>
       </form>
-      <form id="registerForm" class="form-stack hidden">
-        <label>Your full name<input name="name" required autocomplete="name" placeholder="Jane Doe"></label>
-        <label>Business name<input name="businessName" required placeholder="Your company"></label>
-        <label>Business email<input name="email" type="email" required autocomplete="email" placeholder="you@company.com"></label>
-        <label>Password, at least 12 characters<input name="password" type="password" minlength="12" required autocomplete="new-password"></label>
-        <label>Repeat password<input name="confirmPassword" type="password" minlength="12" required autocomplete="new-password"></label>
-        <button class="btn primary full" type="submit">Create business account</button>
+      <form id="registerForm" class="form-stack register-form hidden">
+        <section class="form-section" aria-labelledby="personalHeading">
+          <div class="section-heading"><span class="section-number">01</span><div><h2 id="personalHeading">Personal Information</h2><p>Enter your personal details.</p></div></div>
+          <div class="field-grid">
+            <label>First Name *<input name="firstName" type="text" required autocomplete="given-name" placeholder="First name" pattern="[^\s]+" title="Use one name without spaces." maxlength="80"></label>
+            <label>Last Name *<input name="lastName" type="text" required autocomplete="family-name" placeholder="Last name" pattern="[^\s]+" title="Use one name without spaces." maxlength="80"></label>
+            <label>Username *<input name="username" type="text" required autocomplete="username" placeholder="Choose username" minlength="3" maxlength="30" pattern="[A-Za-z0-9_-]{3,30}" title="Use 3–30 letters, numbers, underscores or hyphens."></label>
+            <label>Date of Birth *<input name="dateOfBirth" type="date" required autocomplete="bday"></label>
+          </div>
+        </section>
+        <section class="form-section" aria-labelledby="contactHeading">
+          <div class="section-heading"><span class="section-number">02</span><div><h2 id="contactHeading">Contact Information</h2><p>Use contact details where we can reach you.</p></div></div>
+          <div class="field-grid">
+            <label>Country *<select id="countrySelect" name="country" required autocomplete="country-name"><option value="">Select country</option></select></label>
+            <label>Mobile Number *<input name="mobileNumber" type="tel" required autocomplete="tel-national" inputmode="numeric" placeholder="e.g. 2348034567890" pattern="[1-9][0-9]{7,14}" maxlength="15" title="Enter 8–15 digits in international format, without +, spaces or symbols."><small>International format without +, spaces or symbols.</small></label>
+            <label class="field-span-2">Email Address *<input name="email" type="email" required autocomplete="email" placeholder="you@example.com" maxlength="254"></label>
+          </div>
+        </section>
+        <section class="form-section" aria-labelledby="addressHeading">
+          <div class="section-heading"><span class="section-number">03</span><div><h2 id="addressHeading">Residential Address</h2><p>Enter your current residential address.</p></div></div>
+          <div class="field-grid">
+            <label class="field-span-2">Residential Address *<input name="residentialAddress" type="text" required autocomplete="street-address" placeholder="Street address" maxlength="200"></label>
+            <label>City *<input name="city" type="text" required autocomplete="address-level2" placeholder="City" maxlength="100"></label>
+            <label>State / Region *<input name="stateRegion" type="text" required autocomplete="address-level1" placeholder="State or region" maxlength="100"></label>
+            <label>Postal Code *<input name="postalCode" type="text" required autocomplete="postal-code" placeholder="Postal code" maxlength="24"></label>
+          </div>
+        </section>
+        <section class="form-section" aria-labelledby="securityHeading">
+          <div class="section-heading"><span class="section-number">04</span><div><h2 id="securityHeading">Account Security</h2><p>Choose a strong password for your account.</p></div></div>
+          <div class="field-grid">
+            <label>Password *<input name="password" type="password" required minlength="12" autocomplete="new-password" placeholder="Create password"><small>Use at least 12 characters.</small></label>
+            <label>Confirm Password *<input name="confirmPassword" type="password" required minlength="12" autocomplete="new-password" placeholder="Confirm password"></label>
+          </div>
+        </section>
+        <section class="form-section security-section" aria-labelledby="checkHeading">
+          <div class="section-heading"><span class="section-number">05</span><div><h2 id="checkHeading">Security Check</h2><p>Answer this question to confirm the registration.</p></div></div>
+          <div class="field-grid">
+            <label class="field-span-2">What is 15 + 3? *<input name="securityAnswer" type="number" required min="0" max="100" step="1" inputmode="numeric" autocomplete="off" placeholder="Enter your answer"></label>
+          </div>
+        </section>
+        <button class="btn primary full" type="submit">Create account</button>
       </form>
       <p class="auth-switch"><span id="authSwitchText">New to Zytrelix?</span> <button id="authSwitch" class="link-button" type="button">Create an account</button></p>
       <p class="auth-foot">Business registrations require platform approval before API access.</p>
