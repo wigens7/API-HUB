@@ -459,7 +459,7 @@ app.post('/api/customers/:id/kyc', biz, requireActiveBusiness, asyncRoute(async(
  res.status(201).json({customer:F.customerView(fresh),notice:'Verification details were forwarded to the card provider. Zytrelix does not store the identification image.'});
 }));
 
-const walletRouter = express.Router(); registerWallet(walletRouter, req => req.auth.businessId, { auditEvent }, '');
+const walletRouter = express.Router(); registerWallet(walletRouter, req => req.auth.businessId, { auditEvent, useRegisteredProfile: true }, '');
 app.use('/api/wallet', biz, walletRouter);
 app.get('/api/deposit-overview', biz, asyncRoute(async(req,res)=>{res.set('Cache-Control','no-store').json(await depositOverview(req.auth.businessId));}));
 app.get('/api/cards', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query('SELECT c.id,e.public_id AS customer_id,c.cardholder_name,c.last_four,c.brand,c.status,c.provider_balance AS balance,c.currency,c.created_at FROM cards c LEFT JOIN end_users e ON e.id=c.end_user_id WHERE c.business_id=$1 ORDER BY c.created_at DESC LIMIT 100',[req.auth.businessId]));res.json({cards:q.rows});}));

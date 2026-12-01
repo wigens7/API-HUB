@@ -4,7 +4,7 @@ const F = require('../lib/finance');
 const asyncRoute = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 const clean = v => (typeof v === 'string' && v.trim() && v.trim().length <= 120 ? v.trim() : undefined);
 
-module.exports = function registerWallet(router, bizOf, { auditEvent }, prefix = '/wallet') {
+module.exports = function registerWallet(router, bizOf, { auditEvent, useRegisteredProfile = false }, prefix = '/wallet') {
  const db = (req, fn) => scoped({ businessId: bizOf(req) }, fn);
  router.get(prefix + '/balance', asyncRoute(async (req, res) => {
   const b = await db(req, async c => { await F.ensureWallet(c, bizOf(req)); return F.balanceOf(c, bizOf(req)); });
@@ -20,7 +20,10 @@ module.exports = function registerWallet(router, bizOf, { auditEvent }, prefix =
   res.json({ deposits: q.rows, addresses: a.rows });
  }));
  router.post(prefix + '/deposit-address', asyncRoute(async (req, res) => {
-  const out = await F.getDepositAddress(bizOf(req), { token: req.body.token || 'USDT', chain: req.body.chain || 'tron', profile: { phone: clean(req.body.phone), country: clean(req.body.country), state: clean(req.body.state), city: clean(req.body.city), address: clean(req.body.address) } });
+  // Dashboard deposits use only this session's saved registration details.
+  // Partner API clients may still supply their documented profile fields.
+  const profile = useRegisteredProfile ? undefined : { phone: clean(req.body.phone), country: clean(req.body.country), state: clean(req.body.state), city: clean(req.body.city), address: clean(req.body.address) };
+  const out = await F.getDepositAddress(bizOf(req), { token: req.body.token || 'USDT', chain: req.body.chain || 'tron', profile });
   await auditEvent(pool, { businessId: bizOf(req) }, 'wallet.deposit_address', { token: out.token, chain: out.chain }, req.ip).catch(() => {});
   res.json({ deposit_address: out, notice: 'Send only the specified token on the specified network. Deposits are credited after network confirmation.' });
  }));

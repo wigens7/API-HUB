@@ -13,10 +13,14 @@ async function run(){
  const dom=new JSDOM(fs.readFileSync('views/dashboard.html','utf8'),{url:'https://example.test/dashboard',runScripts:'outside-only'});
  const w=dom.window,context=dom.getInternalVMContext(),evaluate=source=>vm.runInContext(source,context);
  const $=s=>w.document.querySelector(s),tick=()=>new Promise(r=>setTimeout(r,0));
- let overview=empty,failOverview=false;const calls=[];
+ let overview=empty,failOverview=false,depositAddress=null,failAddress=false;const calls=[];
  w.confirm=()=>true;evaluate(fs.readFileSync('public/common.js','utf8'));
  w.fetch=async(url,options={})=>{
-  calls.push({url,method:options.method||'GET'});let data={};
+  calls.push({url,method:options.method||'GET',body:options.body});let data={};
+  if(url==='/api/wallet/deposit-address'){
+   if(failAddress)return {ok:false,status:400,json:async()=>({error:'Your saved registration profile is incomplete. Please contact support.'})};
+   depositAddress={token:'USDT',chain:'tron',address:'Tfixture-address'};data={deposit_address:depositAddress};
+  }
   if(url==='/api/deposit-overview'){if(failOverview)return {ok:false,status:500,json:async()=>({error:'Overview unavailable'})};data=overview;}
   if(url==='/api/auth/me')data={user:{name:'Test'}};
   if(url==='/api/dashboard')data={business:{status:'pending'},stats:{keys:0,kyc:{total:0,approved:0},cards:0,requests30d:0},providerMode:'sandbox'};
@@ -26,7 +30,7 @@ async function run(){
   if(url==='/api/cards')data={cards:[]};
   if(url==='/api/customers')data={customers:[]};
   if(url==='/api/wallet/balance')data={balance:overview.balance.amount};
-  if(url==='/api/wallet/deposits')data={deposits:[],addresses:[]};
+  if(url==='/api/wallet/deposits')data={deposits:[],addresses:depositAddress?[depositAddress]:[]};
   if(url==='/api/wallet/ledger')data={ledger:[]};
   return {ok:true,status:200,json:async()=>data};
  };
@@ -55,9 +59,23 @@ async function run(){
  w.document.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
  assert.equal($('#depositFundingModal').classList.contains('hidden'),true);assert.equal(w.document.activeElement.id,'openDepositFunding');
  assert.equal(calls.filter(x=>x.method!=='GET').length,0,'Loading and opening funding do not initiate payments or address creation');
+ $('#openDepositFunding').click();await tick();
+ assert.equal($('#addrForm').querySelectorAll('input,select,textarea').length,0,'Deposit never asks for existing personal details again');
+ assert.match($('#addrForm').textContent,/already saved during registration/i);
+ const addressButton=$('#addrForm button[type="submit"]');
+ $('#addrForm').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+ assert.equal(addressButton.disabled,true);
+ $('#addrForm').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+ await tick();await tick();
+ const submitted=calls.filter(x=>x.method==='POST');assert.equal(submitted.length,1,'A double click cannot send two concurrent requests');
+ assert.equal(submitted[0].url,'/api/wallet/deposit-address');assert.deepEqual(JSON.parse(submitted[0].body),{token:'USDT',chain:'tron'});
+ assert.equal($('#addrForm').classList.contains('hidden'),true);assert.match($('#addrBox').textContent,/Tfixture-address/);assert.equal(addressButton.disabled,false);
+ depositAddress=null;failAddress=true;await evaluate('loadWallet()');
+ $('#addrForm').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await tick();
+ assert.equal($('#depositFundingError').classList.contains('hidden'),false);assert.match($('#depositFundingError').textContent,/contact support/i);assert.equal(addressButton.disabled,false);
  failOverview=true;await assert.rejects(()=>evaluate('loadWallet()'));assert.equal($('#depositOverviewError').textContent,'Overview unavailable');assert.equal($('#depositOverviewError').classList.contains('hidden'),false);
  assert.equal($('#page-wallet').getAttribute('aria-busy'),'false');
  dom.window.close();
- console.log('PASS Deposit DOM: requested sections, empty/populated states, truthful percentages, escaped records, all View All buttons, funding modal/keyboard/focus, read-only loading and error states');
+ console.log('PASS Deposit DOM: sections, real metrics, escaped records, navigation, modal/keyboard/focus, read-only loading, no repeated personal fields, explicit address creation without PII, double-submit guard and error states');
 }
 run().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>require('../lib/db').pool.end());
