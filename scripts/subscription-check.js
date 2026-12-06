@@ -22,7 +22,7 @@ async function account(balance=0){
  await pool.query('INSERT INTO subscriptions(business_id) VALUES($1)',[id]);
  await pool.query('INSERT INTO wallets(business_id) VALUES($1)',[id]);
  if(balance)await pool.query("INSERT INTO ledger_entries(business_id,entry_type,amount,ref_type,ref_id) VALUES($1,'deposit',$2,'test',$3)",[id,balance,id]);
- return {id,token:jwt.sign({sub:user.id},process.env.JWT_SECRET,{issuer:'zytrelix'})};
+ return {id,token:jwt.sign({sub:user.id,otp:true},process.env.JWT_SECRET,{issuer:'zytrelix'})};
 }
 async function req(account,method,path,body,requestKey){
  const r=await fetch('http://127.0.0.1:'+server.address().port+path,{method,headers:{'Content-Type':'application/json',...(account?{Authorization:'Bearer '+account.token}:{}),...(requestKey?{'Idempotency-Key':requestKey}:{})},body:body?JSON.stringify(body):undefined,redirect:'manual'});

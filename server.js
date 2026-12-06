@@ -18,6 +18,9 @@ const { financeSchema, financeTenantRows, financeSecurityGrants } = require('./l
 const registerWallet = require('./routes/wallet');
 const partnerRouter = require('./routes/partner');
 const webhookHandler = require('./routes/webhooks');
+const EmailOtp = require('./lib/email-otp');
+const Mail = require('./lib/email');
+const emailOtp = EmailOtp.createService(pool);
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -81,6 +84,7 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS last_name TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS username TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS date_of_birth DATE;
 CREATE UNIQUE INDEX IF NOT EXISTS users_username_unique_idx ON users(LOWER(username)) WHERE username IS NOT NULL;
+${EmailOtp.schema}
 CREATE TABLE IF NOT EXISTS api_keys (
  id UUID PRIMARY KEY DEFAULT gen_random_uuid(), business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
  label TEXT NOT NULL, key_prefix TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE,
@@ -195,11 +199,11 @@ ${financeSecurityGrants}
 
 function safeEqual(a, b) { const aa = Buffer.from(String(a)); const bb = Buffer.from(String(b)); return aa.length === bb.length && crypto.timingSafeEqual(aa, bb); }
 function hashKey(value) { return crypto.createHash('sha256').update(value).digest('hex'); }
-function createToken(user) { return jwt.sign({ sub: user.id }, JWT_SECRET, { algorithm: 'HS256', expiresIn: `${SESSION_HOURS}h`, issuer: 'zytrelix' }); }
+function createToken(user, otpVerified = false) { return jwt.sign({ sub: user.id, otp: otpVerified }, JWT_SECRET, { algorithm: 'HS256', expiresIn: `${SESSION_HOURS}h`, issuer: 'zytrelix' }); }
 function asyncRoute(fn) { return (req,res,next) => Promise.resolve(fn(req,res,next)).catch(next); }
 function httpError(status, message) { const e = new Error(message); e.status = status; return e; }
 function parseCookies(header) { const out = {}; for (const part of String(header || '').split(';')) { const i = part.indexOf('='); if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim()); } return out; }
-function setSession(req, res, user) { res.cookie(COOKIE_NAME, createToken(user), { httpOnly: true, sameSite: 'strict', secure: req.secure, maxAge: SESSION_HOURS * 3600_000, path: '/' }); }
+function setSession(req, res, user, otpVerified = false) { res.cookie(COOKIE_NAME, createToken(user, otpVerified), { httpOnly: true, sameSite: 'strict', secure: req.secure, maxAge: SESSION_HOURS * 3600_000, path: '/' }); }
 function clearSession(res) { res.clearCookie(COOKIE_NAME, { path: '/' }); }
 function auditEvent(db, actor, action, details = {}, ip = null) { return db.query('INSERT INTO audit_logs (business_id, actor_user_id, action, details, ip) VALUES ($1,$2,$3,$4,$5)', [actor?.businessId || null, actor?.sub || null, action, JSON.stringify(details), ip]); }
 function audit(req, action, details = {}) { return auditEvent(pool, req.auth, action, details, req.ip).catch(err => console.error('audit log failed:', err.message)); }
@@ -212,6 +216,7 @@ async function loadSession(req) {
  const token = cookieToken || bearer;
  if (!token || !JWT_SECRET) return null;
  let claims; try { claims = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'], issuer: 'zytrelix' }); } catch { return null; }
+ if (EmailOtp.enabled() && claims.otp !== true) return null;
  if (!UUID_RE.test(String(claims.sub))) return null;
  const q = await pool.query(`SELECT u.id,u.name,u.email,u.role,u.business_id,b.status AS business_status FROM users u LEFT JOIN businesses b ON b.id=u.business_id WHERE u.id=$1`, [claims.sub]);
  if (!q.rowCount) return null;
@@ -338,6 +343,8 @@ app.post('/api/auth/register', authLimiter, asyncRoute(async (req,res) => {
   if (!challenge || new Date(challenge.expires_at).getTime() <= Date.now() || !/^\d{1,3}$/.test(securityAnswer) || Number(securityAnswer) !== Number(challenge.answer)) {
     return res.status(400).json({ error: 'The security question expired or the answer was incorrect. Please try again.' });
   }
+  if (EmailOtp.enabled()) Mail.assertConfigured();
+  let registeredUser, registeredBusiness;
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -348,13 +355,15 @@ app.post('/api/auth/register', authLimiter, asyncRoute(async (req,res) => {
     await client.query('INSERT INTO wallets(business_id) VALUES($1)', [b.rows[0].id]);
     await auditEvent(client, { businessId: b.rows[0].id, sub: u.rows[0].id }, 'business.registered', { businessName }, req.ip);
     await client.query('COMMIT');
-    setSession(req, res, u.rows[0]);
-    res.status(201).json({ user:u.rows[0], business:{id:b.rows[0].id,status:b.rows[0].status}, redirect:'/dashboard' });
+    registeredUser=u.rows[0]; registeredBusiness={id:b.rows[0].id,status:b.rows[0].status};
   } catch(e) {
     await client.query('ROLLBACK').catch(()=>{});
     if (e.code==='23505') return res.status(409).json({error:e.constraint==='users_username_unique_idx'?'This username is already taken.':'An account with this email already exists.'});
     throw e;
   } finally { client.release(); }
+  if (EmailOtp.enabled()) { clearSession(res); return res.status(202).json(await emailOtp.issue(registeredUser.id,'register')); }
+  setSession(req,res,registeredUser);
+  res.status(201).json({user:registeredUser,business:registeredBusiness,redirect:'/dashboard'});
 }));
 const DUMMY_HASH = bcrypt.hashSync('timing-equalizer', 12);
 app.post('/api/auth/login', authLimiter, asyncRoute(async (req,res) => {
@@ -363,8 +372,25 @@ app.post('/api/auth/login', authLimiter, asyncRoute(async (req,res) => {
  const u = q.rows[0]; const ok = await bcrypt.compare(password, u ? u.password_hash : DUMMY_HASH);
  if (!u || !ok) return res.status(401).json({error:'Email or password is incorrect.'});
  if (u.role === 'business' && u.business_status === 'suspended') return res.status(403).json({error:'This business account is suspended. Contact support.'});
+ if (EmailOtp.enabled()) { clearSession(res); return res.status(202).json(await emailOtp.issue(u.id,'login')); }
  setSession(req, res, u); await auditEvent(pool, { businessId: u.business_id, sub: u.id }, 'auth.login', { role: u.role }, req.ip).catch(()=>{});
  res.json({ user:{id:u.id,name:u.name,email:u.email,role:u.role,business_id:u.business_id,business_status:u.business_status}, redirect: homeFor({ role: u.role }) });
+}));
+const otpLimiter=rateLimit({windowMs:15*60_000,limit:30,standardHeaders:true,legacyHeaders:false,message:{error:'Too many verification requests. Wait 15 minutes and try again.'}});
+function otpRequest(req,res,next) {
+ if(!EmailOtp.enabled())return res.status(404).json({error:'Not found.'});
+ if(!sameOrigin(req)||req.get('x-zytrelix-client')!=='web')return res.status(403).json({error:'Cross-site request blocked.'});
+ next();
+}
+app.post('/api/auth/otp/verify',otpLimiter,otpRequest,asyncRoute(async(req,res)=>{
+ const user=await emailOtp.verify(req.body.challengeId,req.body.code);
+ setSession(req,res,user,true);
+ await auditEvent(pool,{businessId:user.business_id,sub:user.id},'auth.otp_verified',{role:user.role},req.ip).catch(()=>{});
+ await auditEvent(pool,{businessId:user.business_id,sub:user.id},'auth.login',{role:user.role,method:'password+email_otp'},req.ip).catch(()=>{});
+ res.json({user:{id:user.id,name:user.name,email:user.email,role:user.role,business_id:user.business_id},redirect:homeFor({role:user.role})});
+}));
+app.post('/api/auth/otp/resend',otpLimiter,otpRequest,asyncRoute(async(req,res)=>{
+ res.json(await emailOtp.resend(req.body.challengeId));
 }));
 app.post('/api/auth/logout', (req,res) => { clearSession(res); res.json({ ok: true }); });
 app.get('/api/auth/me', requireAuth, asyncRoute(async (req,res) => {
