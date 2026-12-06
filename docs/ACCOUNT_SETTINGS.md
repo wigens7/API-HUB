@@ -28,7 +28,7 @@ contains **Identity & Profile** and **Security**, with all six requested actions
   check to profile, password, PIN and webhook changes, alongside the current
   password. It does **not** replace login email OTP or claim to be a separate
   multifactor mechanism.
-- **Transaction PIN:** optional six-digit, bcrypt-hashed PIN. Once configured it
+- **Transaction PIN → Security PIN:** optional four-digit, bcrypt-hashed PIN. Once configured it
   is checked server-side before dashboard subscription checkout and registered
   dashboard card fund/withdraw/funding paths. Creating a new API key or enabling
   renewal also requires the configured PIN, preventing a session-only bypass
@@ -43,6 +43,22 @@ contains **Identity & Profile** and **Security**, with all six requested actions
   configured. Changing a configured Transaction PIN also requires its current
   value. Repeated/sequential trivial PINs are rejected. Lost PIN recovery is a
   support process, not an insecure self-service bypass.
+
+The Security PIN screen shows the private-PIN warning, Current PIN, New PIN and
+Confirm New PIN, individual accessible Show/Hide buttons, the exact four-number
+helper text, and **Update PIN**. All fields start masked. Shown PIN values are
+cleared/remasked after a server submission attempt, authorization-dialog
+cancellation, or navigation. For first-time setup there is
+no fabricated current PIN: that field is disabled and the explanation says to
+choose the first PIN. Current-password/configured Auth PIN checks are retained.
+
+Existing six-digit transaction PINs are **not truncated or reset**. A small
+metadata migration marks pre-existing hashes as length six. Their owners can
+continue authorizing with the existing value, or enter it once as Current PIN
+to switch to a new four-digit PIN. New transaction PINs must always be exactly
+four ASCII numbers; leading zeroes are preserved. The authorization prompt uses
+the server-provided length for compatibility. Auth PIN and email OTP remain six
+digits. Repeated migrations preserve the chosen length and hash.
 - Failed password/Auth PIN/Transaction PIN checks are tracked independently per
   user and credential in PostgreSQL. Five failures lock that credential for
   fifteen minutes, even across IP changes/server restarts. Successful checks of
