@@ -7,12 +7,15 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "check": "node --check server.js && node --check lib/subscriptions.js && node --check lib/schema.js && node --check lib/finance.js && node --check public/auth.js && node --check views/dashboard.js && node --check views/subscription.js && node --check views/admin.js && node --check scripts/security-check.js && node --check scripts/finance-check.js && node --check scripts/subscription-check.js && node --check scripts/subscription-ui-check.js && npm run check:deposit",
+    "check": "node --check server.js && node --check lib/subscriptions.js && node --check lib/schema.js && node --check lib/finance.js && node --check public/auth.js && node --check views/dashboard.js && node --check views/subscription.js && node --check views/admin.js && node --check scripts/security-check.js && node --check scripts/finance-check.js && node --check scripts/subscription-check.js && node --check scripts/subscription-ui-check.js && npm run check:deposit && npm run check:otp",
     "test:subscription": "node scripts/subscription-check.js",
     "test:subscription-ui": "node scripts/subscription-ui-check.js",
     "check:deposit": "node --check lib/deposit-overview.js && node --check views/deposit.js && node --check scripts/deposit-check.js && node --check scripts/deposit-ui-check.js",
     "test:deposit": "node scripts/deposit-check.js",
-    "test:deposit-ui": "node scripts/deposit-ui-check.js"
+    "test:deposit-ui": "node scripts/deposit-ui-check.js",
+    "check:otp": "node --check lib/email.js && node --check lib/email-otp.js && node --check scripts/otp-check.js && node --check scripts/otp-ui-check.js",
+    "test:otp": "node scripts/otp-check.js",
+    "test:otp-ui": "node scripts/otp-ui-check.js"
   },
   "engines": {
     "node": ">=20"

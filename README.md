@@ -1,3 +1,10 @@
+# Email verification
+
+Registration and sign-in now require email OTP through Resend before an
+authenticated session is issued. See [Email OTP setup](docs/EMAIL_OTP.md) for
+Railway variables, rollout behavior, security controls and local test commands.
+The existing `RESEND_API` variable is supported without renaming.
+
 # Subscription plans and USD-wallet activation
 
 The dashboard offers Starter ($0/month, 200 card creations), Growth ($50/month,

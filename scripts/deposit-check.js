@@ -22,7 +22,7 @@ async function account(){
  await pool.query("INSERT INTO businesses(id,name,email) VALUES($1,'Deposit fixture',$2)",[id,id+'@example.test']);
  const user=(await pool.query("INSERT INTO users(business_id,name,email,password_hash,role) VALUES($1,'Fixture',$2,'unused','business') RETURNING id",[id,id+'@example.test'])).rows[0];
  await pool.query('INSERT INTO subscriptions(business_id) VALUES($1)',[id]);
- return {id,token:jwt.sign({sub:user.id},process.env.JWT_SECRET,{issuer:'zytrelix'})};
+ return {id,token:jwt.sign({sub:user.id,otp:true},process.env.JWT_SECRET,{issuer:'zytrelix'})};
 }
 async function get(account,path='/api/deposit-overview'){
  const r=await fetch('http://127.0.0.1:'+server.address().port+path,{headers:account?{Authorization:'Bearer '+account.token}:{},redirect:'manual'});
