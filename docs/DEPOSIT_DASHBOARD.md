@@ -1,5 +1,10 @@
 # Deposit dashboard
 
+The current funding workflow is documented in [Manual USDT deposits](MANUAL_DEPOSITS.md).
+It uses TRC20/BEP20 shared wallets, verified TXIDs and mandatory administrator
+approval. Provider-profile/address behavior described below applies only to
+the explicit legacy provider mode, not the default manual flow.
+
 The Deposit navigation now shows Total Balance, Total Cards, Total Transactions,
 Total Spent, Balance Overview, Balance by Currency, Recent Transactions, Your
 Cards, Subscription and API Usage.

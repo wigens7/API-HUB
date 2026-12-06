@@ -12,6 +12,7 @@ const empty={
 async function run(){
  const dom=new JSDOM(fs.readFileSync('views/dashboard.html','utf8'),{url:'https://example.test/dashboard',runScripts:'outside-only'});
  const w=dom.window,context=dom.getInternalVMContext(),evaluate=source=>vm.runInContext(source,context);
+ const nativeTimeout=w.setTimeout.bind(w);w.setTimeout=(fn,ms,...args)=>nativeTimeout(fn,ms===3000?0:ms,...args);
  const $=s=>w.document.querySelector(s),tick=()=>new Promise(r=>setTimeout(r,0));
  let overview=empty,failOverview=false,depositAddress=null,failAddress=false;const calls=[];
  w.confirm=()=>true;evaluate(fs.readFileSync('public/common.js','utf8'));
@@ -19,7 +20,7 @@ async function run(){
   calls.push({url,method:options.method||'GET',body:options.body});let data={};
   if(url==='/api/wallet/deposit-address'){
    if(failAddress)return {ok:false,status:400,json:async()=>({error:'Your saved registration profile is incomplete. Please contact support.'})};
-   depositAddress={token:'USDT',chain:'tron',address:'Tfixture-address'};data={deposit_address:depositAddress};
+   depositAddress={token:'USDT',chain:'trc20',address:'Tfixture-address',mode:'manual',intentId:'fixture-intent',expiresAt:new Date(Date.now()+86400000).toISOString()};data={deposit_address:depositAddress};
   }
   if(url==='/api/deposit-overview'){if(failOverview)return {ok:false,status:500,json:async()=>({error:'Overview unavailable'})};data=overview;}
   if(url==='/api/auth/me')data={user:{name:'Test'}};
@@ -30,7 +31,7 @@ async function run(){
   if(url==='/api/cards')data={cards:[]};
   if(url==='/api/customers')data={customers:[]};
   if(url==='/api/wallet/balance')data={balance:overview.balance.amount};
-  if(url==='/api/wallet/deposits')data={deposits:[],addresses:depositAddress?[depositAddress]:[]};
+  if(url==='/api/wallet/deposits')data={mode:'manual',requests:[],deposits:[],addresses:[]};
   if(url==='/api/wallet/ledger')data={ledger:[]};
   return {ok:true,status:200,json:async()=>data};
  };
@@ -60,16 +61,16 @@ async function run(){
  assert.equal($('#depositFundingModal').classList.contains('hidden'),true);assert.equal(w.document.activeElement.id,'openDepositFunding');
  assert.equal(calls.filter(x=>x.method!=='GET').length,0,'Loading and opening funding do not initiate payments or address creation');
  $('#openDepositFunding').click();await tick();
- assert.equal($('#addrForm').querySelectorAll('input,select,textarea').length,0,'Deposit never asks for existing personal details again');
- assert.match($('#addrForm').textContent,/already saved during registration/i);
+ assert.equal($('#addrForm').querySelectorAll('[name=phone],[name=country],[name=state],[name=city],[name=address]').length,0,'Deposit never asks for existing personal details again');
+ assert.equal($('#depositNetwork').options.length,2);
  const addressButton=$('#addrForm button[type="submit"]');
  $('#addrForm').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
  assert.equal(addressButton.disabled,true);
  $('#addrForm').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
  await tick();await tick();
  const submitted=calls.filter(x=>x.method==='POST');assert.equal(submitted.length,1,'A double click cannot send two concurrent requests');
- assert.equal(submitted[0].url,'/api/wallet/deposit-address');assert.deepEqual(JSON.parse(submitted[0].body),{token:'USDT',chain:'tron'});
- assert.equal($('#addrForm').classList.contains('hidden'),true);assert.match($('#addrBox').textContent,/Tfixture-address/);assert.equal(addressButton.disabled,false);
+ assert.equal(submitted[0].url,'/api/wallet/deposit-address');assert.deepEqual(JSON.parse(submitted[0].body),{token:'USDT',chain:'trc20'});
+ assert.equal($('#manualTxForm').classList.contains('hidden'),false);assert.match($('#addrBox').textContent,/Tfixture-address/);assert.equal(addressButton.disabled,false);
  depositAddress=null;failAddress=true;await evaluate('loadWallet()');
  $('#addrForm').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await tick();
  assert.equal($('#depositFundingError').classList.contains('hidden'),false);assert.match($('#depositFundingError').textContent,/contact support/i);assert.equal(addressButton.disabled,false);

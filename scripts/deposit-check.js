@@ -6,6 +6,8 @@ const target=new URL(process.env.TEST_DATABASE_URL||'postgresql://localhost/miss
 if(!['localhost','127.0.0.1'].includes(target.hostname)||!target.pathname.endsWith('_deposit_test'))throw Error('Set TEST_DATABASE_URL to a disposable local *_deposit_test database.');
 process.env.DATABASE_URL=target.href;process.env.JWT_SECRET=crypto.randomBytes(48).toString('hex');
 process.env.ZIIROPAY_MODE='sandbox';
+// Preserve provider-path regression coverage; manual deposits have a separate enabled-mode suite.
+process.env.DEPOSIT_MODE='provider';
 delete process.env.ADMIN_EMAIL;delete process.env.ADMIN_PASSWORD;
 const jwt=require('jsonwebtoken');
 const {app,initDb,pool}=require('../server');

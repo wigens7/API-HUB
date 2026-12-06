@@ -12,6 +12,7 @@ const isoCountries = require('i18n-iso-countries');
 const { pool, scoped, UUID_RE } = require('./lib/db');
 const { providerRequest, redactProvider, P, configured: providerConfigured, PROVIDER_MODE: providerModeFn } = require('./lib/provider');
 const F = require('./lib/finance');
+const ManualDeposits = require('./lib/manual-deposits');
 const S = require('./lib/subscriptions');
 const { depositOverview, PARTNER_RATE_LIMIT, ACTIVITY_SQL } = require('./lib/deposit-overview');
 const { financeSchema, financeTenantRows, financeSecurityGrants } = require('./lib/schema');
@@ -559,6 +560,10 @@ app.post('/api/business/verification', biz, requireSubscription, verificationSub
 }));
 const admin = express.Router();
 admin.use(requireAuth, requireAdmin);
+admin.get('/deposit-requests',asyncRoute(async(_req,res)=>res.json({requests:await ManualDeposits.listAdmin()})));
+admin.post('/deposit-requests/:id/review',asyncRoute(async(req,res)=>{
+ const request=await ManualDeposits.review(req.auth.sub,req.params.id,req.body);res.json({request});
+}));
 admin.get('/dashboard', asyncRoute(async (req,res) => {
  const r = await adminDb(req, async c => { const [biz,kyc,cards,tx,usage,keys] = await Promise.all([c.query(`SELECT COUNT(*)::int AS total,COUNT(*) FILTER (WHERE status='active')::int AS active,COUNT(*) FILTER (WHERE status='pending')::int AS pending,COUNT(*) FILTER (WHERE status='suspended')::int AS suspended FROM businesses`),c.query(`SELECT COUNT(*)::int AS total,COUNT(*) FILTER (WHERE status NOT ILIKE '%approved%' AND status NOT ILIKE '%reject%')::int AS pending FROM kyc_submissions`),c.query('SELECT COUNT(*)::int AS total FROM cards'),c.query('SELECT COUNT(*)::int AS total FROM transactions'),c.query("SELECT COUNT(*)::int AS total FROM api_usage WHERE created_at > NOW()-INTERVAL '30 days'"),c.query('SELECT COUNT(*)::int AS total FROM api_keys WHERE revoked_at IS NULL')]); return { biz, kyc, cards, tx, usage, keys }; });
  res.json({ role:'admin', provider:{ configured:Boolean(PROVIDER_KEY), mode:PROVIDER_MODE }, stats:{ businesses:r.biz.rows[0], kyc:r.kyc.rows[0], cards:r.cards.rows[0].total, transactions:r.tx.rows[0].total, requests30d:r.usage.rows[0].total, activeKeys:r.keys.rows[0].total } });

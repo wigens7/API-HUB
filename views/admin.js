@@ -1,5 +1,6 @@
 const pageNames = {overview:'Overview',businesses:'Businesses',finance:'Finance',kyc:'KYC review',keys:'API keys',transactions:'Transactions',subscriptions:'Subscriptions',audit:'Audit log'};
 let planOptions = [], statusOptions = [];
+let manualReviewState=null,manualReviewBusy=false;
 async function loadOverview(){const d=await api('/api/admin/dashboard');const s=d.stats;$('#statBusinesses').textContent=s.businesses.total;$('#statBusinessesMeta').textContent=`${s.businesses.active} active · ${s.businesses.pending} pending · ${s.businesses.suspended} suspended`;$('#statKyc').textContent=s.kyc.total;$('#statKycMeta').textContent=`${s.kyc.pending} awaiting review`;$('#statTx').textContent=s.transactions;$('#statCards').textContent=`${s.cards} cards`;$('#statRequests').textContent=s.requests30d;$('#statKeys').textContent=`${s.activeKeys} active keys`;$('#providerConfigured').textContent=d.provider.configured?'Configured':'Not configured';$('#providerMode').textContent=d.provider.mode;$('#providerLabel').textContent=d.provider.configured?`${d.provider.mode} configured`:'Not configured';$('#modePill').textContent=d.provider.mode.toUpperCase();$('#connectionBadge').textContent=d.provider.configured?'Configured':'Not configured';$('#connectionBadge').className=`status-tag ${d.provider.configured?'good':'warning'}`}
 async function loadBusinesses(){
  const d=await api('/api/admin/businesses');
@@ -18,13 +19,63 @@ async function loadKeys(){const d=await api('/api/admin/api-keys');setRows('#key
 async function loadTransactions(){const d=await api('/api/admin/transactions');setRows('#transactionsRows',d.transactions.map(t=>`<tr><td><b>${esc(t.business_name)}</b></td><td>${esc(t.provider_reference||t.id)}</td><td>${esc(t.type)}</td><td>${esc(t.amount??'—')} ${esc(t.currency||'USD')}</td><td>${esc(t.status)}</td><td>${date(t.created_at)}</td></tr>`).join(''),6)}
 async function loadSubscriptions(){const d=await api('/api/admin/subscriptions');planOptions=d.plans;statusOptions=d.statuses;const opts=(list,cur)=>list.map(v=>`<option value="${esc(v)}"${v===cur?' selected':''}>${esc(v)}</option>`).join('');setRows('#subscriptionsRows',d.subscriptions.map(s=>`<tr data-biz="${esc(s.business_id)}"><td><b>${esc(s.business_name)}</b><small>${esc(s.business_status)}</small></td><td><select class="inline-select" data-field="plan">${opts(d.plans,s.plan)}</select></td><td><select class="inline-select" data-field="status">${opts(d.statuses,s.status)}</select></td><td>${date(s.updated_at)}</td><td><button class="row-action approve" data-save-sub="1">Save</button></td></tr>`).join(''),5)}
 async function loadAudit(){const d=await api('/api/admin/audit');setRows('#auditRows',d.logs.map(l=>`<tr><td><b>${esc(l.action)}</b></td><td>${esc(l.business_id||'Platform')}</td><td>${esc(JSON.stringify(l.details))}</td><td>${esc(l.ip||'—')}</td><td>${date(l.created_at)}</td></tr>`).join(''),5)}
-async function loadFinance(){const [f,o,d,w]=await Promise.all([api('/api/admin/finance'),api('/api/admin/card-operations'),api('/api/admin/deposits'),api('/api/admin/webhook-events')]);
- $('#finProvider').textContent=f.providerBalance??'unavailable';$('#finLedger').textContent=Number(f.ledgerTotal).toFixed(2);$('#finUnresolved').textContent=f.unresolvedOperations;$('#finMode').textContent=f.productionEnabled?'Financial operations enabled':'Financial operations disabled (production gate)';
+async function loadFinance(){
+ api('/api/admin/deposit-requests').then(d=>renderManualDeposits(d.requests)).catch(error=>toast('Deposit queue: '+error.message));
+ const [f,o,d,w]=await Promise.all([api('/api/admin/finance'),api('/api/admin/card-operations'),api('/api/admin/deposits'),api('/api/admin/webhook-events')]);
+ $('#finProvider').textContent=f.providerBalance??'unavailable';$('#finLedger').textContent=Number(f.ledgerTotal).toFixed(2);$('#finUnresolved').textContent=f.unresolvedOperations;$('#finMode').textContent=f.productionEnabled?'Card-provider operations enabled':'Card-provider operations disabled (production gate); manual deposit review is separate';
  const bs=await api('/api/admin/businesses');const rev=Object.fromEntries(bs.businesses.map(b=>[b.id,b.card_data_reveal]));
  setRows('#finBusinesses',f.businesses.map(b=>`<tr><td><b>${esc(b.business_name)}</b></td><td>${esc(Number(b.balance).toFixed(2))}</td><td><button class="btn small secondary" data-reveal="${esc(b.business_id)}" data-enabled="${rev[b.business_id]?'false':'true'}">${rev[b.business_id]?'Enabled: disable':'Disabled: enable'}</button></td></tr>`).join(''),3);
  setRows('#finOps',o.operations.map(x=>`<tr><td><b>${esc(x.business_name)}</b></td><td>${esc(x.op_type)}</td><td>${esc(x.amount)}</td><td><span class="tag ${x.status==='succeeded'?'active':'pending'}">${esc(x.status)}</span></td><td>${date(x.updated_at)}</td><td>${['unknown','pending'].includes(x.status)?`<button class="btn small secondary" data-op="${esc(x.id)}" data-type="${esc(x.op_type)}" data-status="failed">Mark failed</button> <button class="btn small secondary" data-op="${esc(x.id)}" data-type="${esc(x.op_type)}" data-status="succeeded">Mark succeeded</button>`:''}</td></tr>`).join(''),6);
  setRows('#finDeposits',d.deposits.map(x=>`<tr><td><b>${esc(x.business_name)}</b></td><td>${esc(x.gross_amount)} ${esc(x.token)}</td><td>${esc(x.fee)}</td><td>${esc(x.credited_amount)}</td><td>${date(x.created_at)}</td></tr>`).join(''),5);
  setRows('#finEvents',w.events.map(x=>`<tr><td>${esc(x.event)}</td><td>${esc(x.outcome||'—')}${x.error?` (${esc(x.error)})`:''}</td><td>${date(x.received_at)}</td></tr>`).join(''),3)}
+function renderManualDeposits(rows){
+ const holder=$('#manualAdminRows');holder._records=rows||[];
+ setRows('#manualAdminRows',(rows||[]).map(row=>'<tr><td>'+esc(row.business_name)+'<small>'+esc(row.business_email)+'</small></td><td>'+esc(row.chain.toUpperCase())+'<small><a href="'+esc(row.explorer_url)+'" target="_blank" rel="noopener noreferrer">'+esc(row.txid.slice(0,12))+'…</a></small><small>From: '+esc(row.sender)+'</small><small>To: '+esc(row.address)+'</small><small>'+esc(date(row.block_time))+'</small></td><td>'+esc(row.gross_amount)+' USDT<small>Credit $'+esc(row.credited_amount)+' USD</small></td><td><span class="tag '+esc(row.status)+'">'+esc(row.status)+'</span><small>'+esc(row.review_note||'')+'</small></td><td>'+(row.status==='pending'?'<button class="row-action approve" data-manual-id="'+esc(row.id)+'" data-decision="approved">Review & approve</button><button class="row-action" data-manual-id="'+esc(row.id)+'" data-decision="rejected">Reject</button>':'Reviewed '+esc(date(row.reviewed_at)))+'</td></tr>').join(''),5);
+}
+function closeManualReview(){
+ if(manualReviewBusy)return;$('#manualReviewModal').classList.add('hidden');
+ if(manualReviewState?.opener)manualReviewState.opener.focus();manualReviewState=null;
+}
+function initManualDepositAdmin(){
+ const panel=document.createElement('article');panel.className='panel';panel.innerHTML='<div class="panel-head"><div><h2>Manual deposit approvals</h2><p class="muted">Confirmed transfers awaiting approval. Pending requests do not change wallet balances.</p></div><button type="button" id="refreshManualDeposits" class="btn small secondary">Refresh</button></div><p class="manual-deposit-warning">Shared wallets: a public TXID does not prove payer ownership. Verify the customer’s payment evidence and sender wallet before approving. Never approve from a screenshot alone.</p><div class="table-wrap"><table><thead><tr><th>BUSINESS</th><th>NETWORK / CHAIN PROOF</th><th>VERIFIED AMOUNT</th><th>STATUS</th><th>REVIEW</th></tr></thead><tbody id="manualAdminRows"></tbody></table></div>';
+ $('#page-finance').insertBefore(panel,$('#page-finance').children[1]||null);
+ const modal=document.createElement('div');modal.id='manualReviewModal';modal.className='modal-backdrop hidden';modal.setAttribute('role','dialog');modal.setAttribute('aria-modal','true');modal.setAttribute('aria-labelledby','manualReviewTitle');
+ modal.innerHTML='<div class="modal"><button id="closeManualReview" class="modal-x" type="button" aria-label="Close deposit review">×</button><h2 id="manualReviewTitle">Review deposit</h2><p id="manualReviewSummary" class="manual-deposit-review-summary"></p><form id="manualReviewForm" class="form-stack"><label id="manualOwnershipRow" class="check-row"><input id="manualReviewOwnership" type="checkbox"> I independently verified this customer’s ownership of the payment, not just the public TXID.</label><label>Review note (visible to customer)<textarea id="manualReviewNote" required minlength="10" maxlength="500" rows="3"></textarea></label><p id="manualReviewError" class="notice hidden" role="alert"></p><button id="submitManualReview" class="btn primary" type="submit">Confirm review</button></form></div>';
+ document.body.appendChild(modal);
+ $('#refreshManualDeposits').addEventListener('click',()=>api('/api/admin/deposit-requests').then(d=>renderManualDeposits(d.requests)).catch(e=>toast(e.message)));
+ $('#manualAdminRows').addEventListener('click',event=>{
+  const button=event.target.closest('[data-manual-id]');if(!button)return;
+  const row=event.currentTarget._records.find(x=>x.id===button.dataset.manualId);if(!row)return;
+  manualReviewState={row,decision:button.dataset.decision,opener:button};
+  const approve=manualReviewState.decision==='approved';$('#manualReviewTitle').textContent=approve?'Approve verified deposit':'Reject deposit';
+  $('#manualReviewSummary').textContent=row.business_name+' · '+row.chain.toUpperCase()+'\nTXID: '+row.txid+'\nSender: '+row.sender+'\nReceived: '+row.gross_amount+' USDT\n'+(approve?'Approval will credit $'+row.credited_amount+' USD exactly once.':'Rejection will not credit the wallet.');
+  $('#manualOwnershipRow').classList.toggle('hidden',!approve);$('#manualReviewOwnership').required=approve;$('#manualReviewOwnership').checked=false;$('#manualReviewNote').value='';
+  $('#submitManualReview').textContent=approve?'Approve and credit $'+row.credited_amount:'Reject deposit';$('#manualReviewError').classList.add('hidden');modal.classList.remove('hidden');$('#closeManualReview').focus();
+ });
+ $('#closeManualReview').addEventListener('click',closeManualReview);
+ modal.addEventListener('click',event=>{if(event.target===modal)closeManualReview();});
+ document.addEventListener('keydown',event=>{
+  if(modal.classList.contains('hidden'))return;
+  if(event.key==='Escape'){event.preventDefault();closeManualReview();}
+  if(event.key==='Tab'){
+   const items=[...modal.querySelectorAll('button,input,textarea')].filter(el=>!el.disabled&&!el.closest('.hidden')),first=items[0],last=items.at(-1);
+   if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}
+   else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}
+  }
+ });
+ $('#manualReviewForm').addEventListener('submit',async event=>{
+  event.preventDefault();if(manualReviewBusy||!manualReviewState)return;
+  const {row,decision}=manualReviewState,note=$('#manualReviewNote').value.trim(),ownershipChecked=$('#manualReviewOwnership').checked;
+  if(note.length<10||(decision==='approved'&&!ownershipChecked)){ $('#manualReviewError').textContent='Add a review note and verify payment ownership before approval.';$('#manualReviewError').classList.remove('hidden');return;}
+  manualReviewBusy=true;$('#submitManualReview').disabled=true;$('#manualReviewError').classList.add('hidden');
+  try{
+   await api('/api/admin/deposit-requests/'+encodeURIComponent(row.id)+'/review',{method:'POST',body:JSON.stringify({decision,note,ownershipChecked})});
+   manualReviewBusy=false;closeManualReview();toast(decision==='approved'?'Deposit approved and wallet credited.':'Deposit rejected.');await loadFinance().catch(()=>toast('Review saved. Refresh Finance to reload the latest records.'));
+  }catch(error){$('#manualReviewError').textContent=error.message;$('#manualReviewError').classList.remove('hidden');toast(error.message);}
+  finally{manualReviewBusy=false;$('#submitManualReview').disabled=false;}
+ });
+}
+initManualDepositAdmin();
 initShell(pageNames,{overview:loadOverview,finance:loadFinance,businesses:loadBusinesses,kyc:loadKyc,keys:loadKeys,transactions:loadTransactions,subscriptions:loadSubscriptions,audit:loadAudit});
 api('/api/auth/me').then(d=>{$('#userName').textContent=d.user.name;$('#userRole').textContent='Platform admin';$('#userInitial').textContent=(d.user.name||'A').slice(0,1).toUpperCase()}).catch(e=>toast(e.message));
 loadOverview().catch(e=>toast(e.message));
