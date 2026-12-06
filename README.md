@@ -1,3 +1,10 @@
+# Manual USDT deposits
+
+Deposits now use the configured TRC20/BEP20 shared wallets, mandatory verified
+TXIDs, and administrator approval before any USD credit. See
+[Manual deposits](docs/MANUAL_DEPOSITS.md) for the wallets, review workflow,
+shared-wallet ownership limitation, migration precautions and tests.
+
 # Email verification
 
 Registration and sign-in now require email OTP through Resend before an

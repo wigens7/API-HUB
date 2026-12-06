@@ -32,11 +32,45 @@ async function loadDepositOverview(){
  finally{page.setAttribute('aria-busy','false');}
 }
 let depositFundingOpener=null;
+let activeDepositIntent=null,depositGeneration=0;
+function clearManualDeposit(){
+ depositGeneration++;activeDepositIntent=null;$('#addrBox').textContent='';$('#manualTxForm').classList.add('hidden');
+ $('#manualDepositTxid').value='';$('#manualDepositOwner').checked=false;$('#depositNetwork').disabled=false;
+ const button=$('#addrForm button[type="submit"]');button.disabled=false;button.textContent='Generate address';
+}
+function renderManualDepositRows(rows){
+ setRows('#manualDepositRows',rows.map(row=>'<tr><td>'+esc(row.chain.toUpperCase())+'<small><a href="'+esc(row.explorer_url)+'" target="_blank" rel="noopener noreferrer">'+esc(row.txid.slice(0,12))+'…</a></small></td><td>'+esc(row.gross_amount)+'</td><td>'+(row.status==='approved'?'$'+esc(row.credited_amount):'—')+'</td><td><span class="tag '+esc(row.status)+'">'+esc(row.status)+'</span><small>'+esc(row.review_note||'Awaiting administrator review')+'</small></td></tr>').join(''),4);
+}
+async function generateManualDepositAddress(event){
+ event.preventDefault();const button=event.currentTarget.querySelector('button[type="submit"]');if(button.disabled)return;
+ clearManualDeposit();const version=depositGeneration,chain=$('#depositNetwork').value;
+ button.disabled=true;button.textContent='Generating address…';$('#depositNetwork').disabled=true;$('#addrBox').textContent='Your address will be ready in 3 seconds…';
+ $('#depositFundingError').classList.add('hidden');$('#manualDepositNotice').classList.add('hidden');
+ try{
+  const [data]=await Promise.all([api('/api/wallet/deposit-address',{method:'POST',body:JSON.stringify({token:'USDT',chain})}),new Promise(resolve=>setTimeout(resolve,3000))]);
+  if(version!==depositGeneration)return;
+  const address=data.deposit_address;activeDepositIntent=address.mode==='manual'?address:null;
+  $('#addrBox').innerHTML='<p><b>USDT · '+esc(address.chain.toUpperCase())+'</b></p><code>'+esc(address.address)+'</code><p>'+(activeDepositIntent?'<button type="button" class="btn small secondary" data-copy-deposit-address>Copy address</button>':'')+'</p><p class="muted">Send only USDT on this exact network. '+(activeDepositIntent?'TXID and administrator approval are required. Submit before '+esc(date(address.expiresAt))+'. Contact support about older payments.':'')+'</p>';
+  $('#manualTxForm').classList.toggle('hidden',!activeDepositIntent);
+ }catch(error){if(version!==depositGeneration)return;$('#addrBox').textContent='';$('#depositFundingError').textContent=error.message;$('#depositFundingError').classList.remove('hidden');}
+ finally{if(version===depositGeneration){button.disabled=false;button.textContent='Generate address';$('#depositNetwork').disabled=false;}}
+}
 function closeDepositFunding(){
+ clearManualDeposit();
  $('#depositFundingModal').classList.add('hidden');
  if(depositFundingOpener)depositFundingOpener.focus();
 }
 function initDepositUI(){
+ $('#depositNetwork').addEventListener('change',clearManualDeposit);
+ $('#addrBox').addEventListener('click',event=>{if(event.target.closest('[data-copy-deposit-address]')&&activeDepositIntent){if(!navigator.clipboard?.writeText){toast('Select the address to copy it.');return;}navigator.clipboard.writeText(activeDepositIntent.address).then(()=>toast('Address copied.')).catch(()=>toast('Select the address to copy it.'));}});
+ $('#manualTxForm').addEventListener('submit',async event=>{
+  event.preventDefault();const button=$('#submitManualDeposit');if(button.disabled||!activeDepositIntent)return;
+  const txid=$('#manualDepositTxid').value.trim();if(!/^(?:0x)?[a-fA-F0-9]{64}$/.test(txid)||!$('#manualDepositOwner').checked){toast('Enter the full TXID and confirm this transfer belongs to you.');return;}
+  button.disabled=true;$('#depositFundingError').classList.add('hidden');
+  try{await api('/api/wallet/deposit-requests',{method:'POST',body:JSON.stringify({intentId:activeDepositIntent.intentId,txid,ownsTransfer:true})});$('#manualDepositTxid').value='';$('#manualDepositOwner').checked=false;$('#manualDepositNotice').textContent='TXID verified. Your deposit is pending administrator approval; your wallet has not been credited.';$('#manualDepositNotice').classList.remove('hidden');await loadWallet();}
+  catch(error){$('#depositFundingError').textContent=error.message;$('#depositFundingError').classList.remove('hidden');}
+  finally{button.disabled=false;}
+ });
  $$('[data-deposit-page]').forEach(button=>button.addEventListener('click',()=>navigate(button.dataset.depositPage)));
  $('#openDepositFunding').addEventListener('click',async()=>{
   depositFundingOpener=document.activeElement;$('#depositFundingModal').classList.remove('hidden');$('#depositFundingError').classList.add('hidden');$('#closeDepositFunding').focus();
