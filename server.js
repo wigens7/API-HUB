@@ -20,6 +20,8 @@ const registerWallet = require('./routes/wallet');
 const partnerRouter = require('./routes/partner');
 const webhookHandler = require('./routes/webhooks');
 const EmailOtp = require('./lib/email-otp');
+const Account = require('./lib/account-settings');
+const OutboundWebhooks = require('./lib/outbound-webhooks');
 const Mail = require('./lib/email');
 const emailOtp = EmailOtp.createService(pool);
 
@@ -86,6 +88,7 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS username TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS date_of_birth DATE;
 CREATE UNIQUE INDEX IF NOT EXISTS users_username_unique_idx ON users(LOWER(username)) WHERE username IS NOT NULL;
 ${EmailOtp.schema}
+${Account.schema}
 CREATE TABLE IF NOT EXISTS api_keys (
  id UUID PRIMARY KEY DEFAULT gen_random_uuid(), business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
  label TEXT NOT NULL, key_prefix TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE,
@@ -200,7 +203,7 @@ ${financeSecurityGrants}
 
 function safeEqual(a, b) { const aa = Buffer.from(String(a)); const bb = Buffer.from(String(b)); return aa.length === bb.length && crypto.timingSafeEqual(aa, bb); }
 function hashKey(value) { return crypto.createHash('sha256').update(value).digest('hex'); }
-function createToken(user, otpVerified = false) { return jwt.sign({ sub: user.id, otp: otpVerified }, JWT_SECRET, { algorithm: 'HS256', expiresIn: `${SESSION_HOURS}h`, issuer: 'zytrelix' }); }
+function createToken(user, otpVerified = false) { return jwt.sign({ sub: user.id, otp: otpVerified,sv:user.session_version||0 }, JWT_SECRET, { algorithm: 'HS256', expiresIn: `${SESSION_HOURS}h`, issuer: 'zytrelix' }); }
 function asyncRoute(fn) { return (req,res,next) => Promise.resolve(fn(req,res,next)).catch(next); }
 function httpError(status, message) { const e = new Error(message); e.status = status; return e; }
 function parseCookies(header) { const out = {}; for (const part of String(header || '').split(';')) { const i = part.indexOf('='); if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim()); } return out; }
@@ -219,9 +222,10 @@ async function loadSession(req) {
  let claims; try { claims = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'], issuer: 'zytrelix' }); } catch { return null; }
  if (EmailOtp.enabled() && claims.otp !== true) return null;
  if (!UUID_RE.test(String(claims.sub))) return null;
- const q = await pool.query(`SELECT u.id,u.name,u.email,u.role,u.business_id,b.status AS business_status FROM users u LEFT JOIN businesses b ON b.id=u.business_id WHERE u.id=$1`, [claims.sub]);
+ const q = await pool.query(`SELECT u.id,u.name,u.email,u.role,u.business_id,u.session_version,b.status AS business_status FROM users u LEFT JOIN businesses b ON b.id=u.business_id WHERE u.id=$1`, [claims.sub]);
  if (!q.rowCount) return null;
  const u = q.rows[0];
+ if((claims.sv||0)!==u.session_version)return null;
  return { sub: u.id, name: u.name, email: u.email, role: u.role, businessId: u.business_id, businessStatus: u.business_status, viaCookie: Boolean(cookieToken) };
 }
 function sameOrigin(req) { const origin = req.get('origin'); if (!origin) return true; try { return new URL(origin).host === req.get('host'); } catch { return false; } }
@@ -265,7 +269,7 @@ async function requireApiKey(req,res,next) {
 async function initDb() {
  if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required. Add a PostgreSQL database and set DATABASE_URL.');
  if (!JWT_SECRET || JWT_SECRET.length < 32) throw new Error('JWT_SECRET must be at least 32 characters.');
- await pool.query(schema + financeSchema + S.schema);
+ await pool.query(schema + financeSchema + S.schema + OutboundWebhooks.schema);
  await pool.query(security + S.security);
  const adminEmail = (process.env.ADMIN_EMAIL || '').toLowerCase().trim();
  if (adminEmail && process.env.ADMIN_PASSWORD) {
@@ -285,7 +289,7 @@ app.get(['/', '/login'], pageSession, (req, res) => { res.set('Cache-Control', '
 app.get('/admin', pageSession, guardPage('admin'), sendView('admin.html'));
 app.get('/admin/assets/:file', pageSession, guardPage('admin'), (req, res) => { const f = { 'admin.js': 'admin.js' }[req.params.file]; if (!f) return res.status(404).end(); res.sendFile(path.join(__dirname, 'views', f)); });
 app.get('/dashboard', pageSession, guardPage('business'), sendView('dashboard.html'));
-app.get('/dashboard/assets/:file', pageSession, guardPage('business'), (req, res) => { const f = { 'dashboard.js': 'dashboard.js', 'subscription.js':'subscription.js', 'deposit.js':'deposit.js' }[req.params.file]; if (!f) return res.status(404).end(); res.sendFile(path.join(__dirname, 'views', f)); });
+app.get('/dashboard/assets/:file', pageSession, guardPage('business'), (req, res) => { const f = { 'dashboard.js': 'dashboard.js', 'subscription.js':'subscription.js', 'deposit.js':'deposit.js','settings.js':'settings.js' }[req.params.file]; if (!f) return res.status(404).end(); res.sendFile(path.join(__dirname, 'views', f)); });
 
 // ---------- public / auth ----------
 app.get('/api/health', (_req,res) => res.json({ ok: true, service: 'Zytrelix API Hub' }));
@@ -369,11 +373,11 @@ app.post('/api/auth/register', authLimiter, asyncRoute(async (req,res) => {
 const DUMMY_HASH = bcrypt.hashSync('timing-equalizer', 12);
 app.post('/api/auth/login', authLimiter, asyncRoute(async (req,res) => {
  const email = String(req.body.email || '').toLowerCase().trim(), password = String(req.body.password || '');
- const q = await pool.query(`SELECT u.id,u.name,u.email,u.password_hash,u.role,u.business_id,b.status AS business_status FROM users u LEFT JOIN businesses b ON b.id=u.business_id WHERE u.email=$1`, [email]);
+ const q = await pool.query(`SELECT u.id,u.name,u.email,u.password_hash,u.role,u.business_id,u.session_version,b.status AS business_status FROM users u LEFT JOIN businesses b ON b.id=u.business_id WHERE u.email=$1`, [email]);
  const u = q.rows[0]; const ok = await bcrypt.compare(password, u ? u.password_hash : DUMMY_HASH);
  if (!u || !ok) return res.status(401).json({error:'Email or password is incorrect.'});
  if (u.role === 'business' && u.business_status === 'suspended') return res.status(403).json({error:'This business account is suspended. Contact support.'});
- if (EmailOtp.enabled()) { clearSession(res); return res.status(202).json(await emailOtp.issue(u.id,'login')); }
+ if (EmailOtp.enabled()) { clearSession(res); return res.status(202).json(await emailOtp.issue(u.id,'login',u.session_version)); }
  setSession(req, res, u); await auditEvent(pool, { businessId: u.business_id, sub: u.id }, 'auth.login', { role: u.role }, req.ip).catch(()=>{});
  res.json({ user:{id:u.id,name:u.name,email:u.email,role:u.role,business_id:u.business_id,business_status:u.business_status}, redirect: homeFor({ role: u.role }) });
 }));
@@ -402,6 +406,7 @@ app.get('/api/auth/me', requireAuth, asyncRoute(async (req,res) => {
 
 // ---------- business dashboard API (own tenant only, enforced again by row-level security) ----------
 const biz = [requireAuth, requireBusiness];
+Account.register(app,biz);
 const requireSubscription = asyncRoute(async(req,res,next)=>{await tenantDb(req,c=>S.requireActive(c,req.auth.businessId));next();});
 const requireActiveBusiness = asyncRoute(async(req,res,next)=>{const q=await tenantDb(req,c=>c.query('SELECT status FROM businesses WHERE id=$1',[req.auth.businessId]));if(!q.rowCount||q.rows[0].status!=='active')return res.status(403).json({error:'Your business must be approved before onboarding cardholders.'});await tenantDb(req,c=>S.requireActive(c,req.auth.businessId));next();});
 app.get('/api/dashboard', biz, asyncRoute(async (req,res) => {
@@ -657,5 +662,5 @@ app.all(['/api/*', '/v1/*'], (_req, res) => res.status(404).json({ error: 'Not f
 app.use((req, res) => res.status(404).type('text').send('Not found'));
 app.use((err,req,res,_next)=>{console.error('Request failed:',err.message);if(res.headersSent)return;const extra={};if(err.status)for(const k of ['missing','balance','supported','operation_id'])if(err[k]!==undefined)extra[k]=err[k];res.status(err.status||500).json({error:err.status?err.message:'Internal server error.',...extra});});
 
-if (require.main === module) initDb().then(()=>{F.startReconciler();S.startRenewals();return app.listen(PORT,()=>console.log(`Zytrelix API Hub listening on ${PORT}; provider mode=${PROVIDER_MODE}`))}).catch(err=>{console.error('Startup failed:',err);process.exit(1);});
+if (require.main === module) initDb().then(()=>{F.startReconciler();S.startRenewals();OutboundWebhooks.start();return app.listen(PORT,()=>console.log(`Zytrelix API Hub listening on ${PORT}; provider mode=${PROVIDER_MODE}`))}).catch(err=>{console.error('Startup failed:',err);process.exit(1);});
 module.exports = { app, initDb, pool };

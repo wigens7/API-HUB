@@ -1,5 +1,5 @@
 const state = { user: null, secret: '' };
-const pageNames = {overview:'Dashboard',wallet:'Deposit',cards:'Cards',subscription:'Subscription',keys:'API Keys',coins:'Coins',remittance:'Remittance',transactions:'Transactions',usage:'API Usage',support:'Need assistance?'};
+const pageNames = {overview:'Dashboard',wallet:'Deposit',cards:'Cards',subscription:'Subscription',keys:'API Keys',coins:'Coins',remittance:'Remittance',transactions:'Transactions',usage:'API Usage',support:'Need assistance?',settings:'Account Settings'};
 async function loadDashboard(){const d=await api('/api/dashboard');const b=d.business||{};$('#statKeys').textContent=d.stats.keys;$('#statKyc').textContent=d.stats.kyc.total;$('#statKycMeta').textContent=`${d.stats.kyc.approved} approved`;$('#statCards').textContent=d.stats.cards;$('#statRequests').textContent=d.stats.requests30d;$('#bizName').textContent=b.name||'—';$('#bizStatus').textContent=b.status||'—';$('#bizLabel').textContent=b.name||'—';$('#subPlan').textContent=d.subscription?.plan||'—';$('#subStatus').textContent=d.subscription?.status||'—';$('#modePill').textContent=d.providerMode.toUpperCase();
  if(b.status==='pending'){$('#environmentNotice').textContent='Business approval pending';$('#environmentText').textContent='Your account is registered. A platform administrator must approve your business before you can create API keys or send partner API requests.'}else{$('#environmentNotice').textContent=d.providerMode==='sandbox'?'Sandbox environment':'Production environment';$('#environmentText').textContent=d.providerMode==='sandbox'?'Requests are routed to the sandbox environment.':'Production credentials are configured. Test carefully before processing live customers.'}}
 async function loadSubscription(){return loadSubscriptionPlans();}
@@ -30,7 +30,8 @@ const loadVerifiedKeys=loadKeys;
 loadKeys=()=>loadSubscriptionGatedKeys(loadVerifiedKeys);
 const loadDepositDetails=loadWallet;
 loadWallet=loadDepositOverview;
-const navigate=initShell(pageNames,{overview:loadDashboard,wallet:loadWallet,cards:loadCards,subscription:loadSubscription,keys:loadKeys,transactions:loadTransactions,usage:loadUsage});
+if(typeof initAccountSettingsUI==='function')initAccountSettingsUI();
+const navigate=initShell(pageNames,{overview:loadDashboard,wallet:loadWallet,cards:loadCards,subscription:loadSubscription,keys:loadKeys,transactions:loadTransactions,usage:loadUsage,settings:()=>typeof loadAccountSettings==='function'?loadAccountSettings():Promise.reject(new Error('Reload the page to load Account Settings.'))});
 initSubscriptionUI();
 initDepositUI();
 api('/api/auth/me').then(d=>{state.user=d.user;$('#userName').textContent=d.user.name;$('#userRole').textContent=d.user.business_name||'Business';$('#userInitial').textContent=(d.user.name||'U').slice(0,1).toUpperCase();$('#welcomeTitle').textContent=`Welcome, ${(d.user.name||'').split(' ')[0]}`;$('#baseUrl').textContent=`${location.origin}/v1`}).catch(e=>toast(e.message));

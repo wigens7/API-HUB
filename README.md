@@ -1,3 +1,11 @@
+# Dashboard Account Settings
+
+The top-bar gear and sidebar **Account Settings** open KYC status, profile
+editing, Auth PIN, Transaction PIN, password changes and transaction webhook
+configuration. See [Account Settings](docs/ACCOUNT_SETTINGS.md) for credential
+protections, existing-KYC integration, PIN scope, signed webhook deliveries,
+session revocation and tests.
+
 # Manual USDT deposits
 
 Deposits now use the configured TRC20/BEP20 shared wallets, mandatory verified
