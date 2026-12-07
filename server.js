@@ -706,6 +706,20 @@ admin.post('/kyc/:id/refresh', asyncRoute(async(req,res)=>{
  const providerSync=await F.pullProviderKycRecord(req.params.id);
  res.json({providerSync});
 }));
+admin.post('/kyc/:id/customer-id', asyncRoute(async(req,res)=>{
+ if(!UUID_RE.test(req.params.id))return res.status(404).json({error:'KYC submission not found.'});
+ const cid=String(req.body.customerId||'').trim();
+ if(!/^[A-Za-z0-9_-]{6,80}$/.test(cid))return res.status(400).json({error:'Enter the customer id exactly as ZiiroPay shows it (letters, digits, - and _).'});
+ const sub=(await pool.query('SELECT id,business_id,end_user_id,status FROM kyc_submissions WHERE id=$1',[req.params.id])).rows[0];
+ if(!sub)return res.status(404).json({error:'KYC submission not found.'});
+ if(sub.status!=='approved')return res.status(409).json({error:'Approve this KYC record first, then set the ZiiroPay customer id.'});
+ const taken=await pool.query('SELECT 1 FROM end_users WHERE provider_customer_id=$1 AND id IS DISTINCT FROM $2',[cid,sub.end_user_id]);
+ if(taken.rowCount)return res.status(409).json({error:'This customer id is already linked to another person.'});
+ await pool.query('UPDATE kyc_submissions SET provider_customer_id=$1,updated_at=NOW() WHERE id=$2',[cid,sub.id]);
+ if(sub.end_user_id)await pool.query('UPDATE end_users SET provider_customer_id=$1 WHERE id=$2',[cid,sub.end_user_id]);
+ await auditEvent(pool,{sub:req.auth.sub,businessId:sub.business_id},'kyc.customer_id_set',{submissionId:sub.id},req.ip);
+ res.json({ok:true,customerId:cid});
+}));
 admin.patch('/kyc/:id', asyncRoute(async(req,res)=>{const decision=req.body.decision;const note=String(req.body.note||'').trim().slice(0,500)||null;if(!UUID_RE.test(req.params.id))return res.status(404).json({error:'KYC submission not found.'});if(!['approved','rejected'].includes(decision))return res.status(400).json({error:'decision must be approved or rejected.'});const q=await adminDb(req,async c=>{const r=await c.query('UPDATE kyc_submissions SET status=$1,admin_decision=$1,reviewed_by=$2,reviewed_at=NOW(),review_note=$3,updated_at=NOW() WHERE id=$4 RETURNING id,business_id,status',[decision,req.auth.sub,note,req.params.id]);if(r.rowCount)await c.query('UPDATE end_users SET kyc_status=$1,kyc_updated_at=NOW() WHERE id=(SELECT end_user_id FROM kyc_submissions WHERE id=$2)',[decision,req.params.id]);if(r.rowCount)await auditEvent(c,{sub:req.auth.sub,businessId:r.rows[0].business_id},'kyc.reviewed',{submissionId:req.params.id,decision},req.ip);return r;});if(!q.rowCount)return res.status(404).json({error:'KYC submission not found.'});const providerSync=decision==='approved'?await F.pullProviderKycRecord(req.params.id):null;res.json({submission:q.rows[0],providerSync});}));
 admin.get('/api-keys', asyncRoute(async(req,res)=>{const q=await adminDb(req,c=>c.query(`SELECT k.id,k.business_id,COALESCE(b.name,'No business yet') AS business_name,k.label,k.key_prefix,k.environment,k.last_used_at,k.created_at,k.revoked_at FROM api_keys k JOIN businesses b ON b.id=k.business_id ORDER BY k.created_at DESC LIMIT 300`));res.json({keys:q.rows});}));
 admin.delete('/api-keys/:id', asyncRoute(async(req,res)=>{if(!UUID_RE.test(req.params.id))return res.status(404).json({error:'Active API key not found.'});const q=await adminDb(req,async c=>{const r=await c.query('UPDATE api_keys SET revoked_at=NOW() WHERE id=$1 AND revoked_at IS NULL RETURNING id,business_id',[req.params.id]);if(r.rowCount)await auditEvent(c,{sub:req.auth.sub,businessId:r.rows[0].business_id},'api_key.revoked_by_admin',{keyId:req.params.id},req.ip);return r;});if(!q.rowCount)return res.status(404).json({error:'Active API key not found.'});res.json({ok:true});}));
