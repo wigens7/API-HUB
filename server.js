@@ -453,7 +453,7 @@ function ticketIdFor(d){
 app.get('/api/tickets', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query(`SELECT t.ticket_id,t.subject,t.message,t.status,t.created_at,COALESCE((SELECT json_agg(json_build_object('author',r.author,'message',r.message,'created_at',r.created_at) ORDER BY r.created_at) FROM ticket_replies r WHERE r.ticket_uuid=t.id),'[]'::json) AS replies FROM support_tickets t WHERE t.business_id=$1 ORDER BY t.created_at DESC LIMIT 100`,[req.auth.businessId]));res.json({tickets:q.rows});}));
 app.post('/api/tickets/:ticketId/reply', biz, asyncRoute(async(req,res)=>{
  const message=String(req.body.message||'').trim();
- if(!message||message.length>4000)return res.status(400).json({error:'Enter a message (max 4000 characters).'});
+ if(!message||message.length>800)return res.status(400).json({error:'Enter a message (max 800 characters).'});
  const t=await tenantDb(req,async c=>{
   const q=await c.query('SELECT id,status,subject FROM support_tickets WHERE business_id=$1 AND ticket_id=$2',[req.auth.businessId,String(req.params.ticketId)]);
   if(!q.rowCount)return null;
@@ -468,7 +468,7 @@ app.post('/api/tickets/:ticketId/reply', biz, asyncRoute(async(req,res)=>{
 }));
 app.post('/api/tickets', biz, asyncRoute(async(req,res)=>{
  const subject=String(req.body.subject||'').trim(),message=String(req.body.message||'').trim();
- if(!subject||subject.length>150||!message||message.length>4000)return res.status(400).json({error:'Enter a subject (max 150 characters) and a message (max 4000 characters).'});
+ if(!subject||subject.length>150||!message||message.length>800)return res.status(400).json({error:'Enter a subject (max 150 characters) and a message (max 800 characters).'});
  const openT=await tenantDb(req,c=>c.query("SELECT 1 FROM support_tickets WHERE business_id=$1 AND status<>'closed' LIMIT 1",[req.auth.businessId]));
  if(openT.rowCount)return res.status(409).json({error:'You already have an open ticket. Wait for it to be closed before opening a new one.'});
  for(let i=0;i<5;i++){
@@ -688,7 +688,7 @@ admin.patch('/subscriptions/:businessId', asyncRoute(async(req,res)=>{
 admin.get('/tickets', asyncRoute(async(req,res)=>{const q=await adminDb(req,c=>c.query(`SELECT t.ticket_id,t.subject,t.message,t.status,t.created_at,b.name AS business_name,b.email AS business_email,COALESCE((SELECT json_agg(json_build_object('author',r.author,'message',r.message,'created_at',r.created_at) ORDER BY r.created_at) FROM ticket_replies r WHERE r.ticket_uuid=t.id),'[]'::json) AS replies FROM support_tickets t JOIN businesses b ON b.id=t.business_id ORDER BY (t.status='closed'),t.created_at DESC LIMIT 200`));res.json({tickets:q.rows});}));
 admin.post('/tickets/:ticketId/reply', asyncRoute(async(req,res)=>{
  const message=String(req.body.message||'').trim();
- if(!message||message.length>4000)return res.status(400).json({error:'Enter a reply (max 4000 characters).'});
+ if(!message||message.length>800)return res.status(400).json({error:'Enter a reply (max 800 characters).'});
  const ok=await adminDb(req,async c=>{
   const q=await c.query('SELECT id,business_id FROM support_tickets WHERE ticket_id=$1',[String(req.params.ticketId)]);
   if(!q.rowCount)return false;
