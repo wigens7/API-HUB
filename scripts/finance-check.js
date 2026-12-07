@@ -1,8 +1,8 @@
 // End-to-end checks for the white-label finance flows against a running server and the local stub provider.
-// Usage: STUB on :9099 (scripts/stub-provider.js), server started with ZIIROPAY_BASE_URL=http://127.0.0.1:9099 ZIIROPAY_PUBLIC_KEY=stub-public-key
-//        PROVIDER_WEBHOOK_SECRET=whsec_test_0123456789abcdef PROVIDER_TIMEOUT_MS=1500; then: node scripts/finance-check.js
+// Usage: STUB on :9099 (scripts/stub-provider.js), server started with ZIIROPAY_BASE_URL=http://127.0.0.1:9099 ZIIROPAY_API_KEY=stub-public-key
+//        ZIIROPAY_WEBHOOK_SECRET=whsec_test_0123456789abcdef PROVIDER_TIMEOUT_MS=1500; then: node scripts/finance-check.js
 const { Client } = require('pg');
-const BASE = process.env.BASE || 'http://localhost:8080', STUB = 'http://127.0.0.1:9099', WH = process.env.PROVIDER_WEBHOOK_SECRET || 'whsec_test_0123456789abcdef';
+const BASE = process.env.BASE || 'http://localhost:8080', STUB = 'http://127.0.0.1:9099', WH = process.env.ZIIROPAY_WEBHOOK_SECRET || 'whsec_test_0123456789abcdef';
 let pass = 0, fail = 0;
 const ok = (c, name, extra = '') => { if (c) { pass++; console.log('  ok  ', name); } else { fail++; console.log('  FAIL', name, extra); } };
 const sfx = Date.now().toString(36);
