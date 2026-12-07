@@ -73,6 +73,9 @@ CREATE TABLE IF NOT EXISTS ticket_replies (
  author TEXT NOT NULL CHECK (author IN ('admin','client')), message TEXT NOT NULL,
  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+DO $$ BEGIN
+ CREATE UNIQUE INDEX IF NOT EXISTS support_tickets_one_open_idx ON support_tickets(business_id) WHERE status <> 'closed';
+EXCEPTION WHEN unique_violation THEN RAISE NOTICE 'one-open-ticket index skipped: existing business has several open tickets'; END $$;
 ALTER TABLE businesses ADD COLUMN IF NOT EXISTS country TEXT;
 ALTER TABLE businesses ADD COLUMN IF NOT EXISTS mobile_number TEXT;
 ALTER TABLE businesses ADD COLUMN IF NOT EXISTS residential_address TEXT;
@@ -466,13 +469,15 @@ app.post('/api/tickets/:ticketId/reply', biz, asyncRoute(async(req,res)=>{
 app.post('/api/tickets', biz, asyncRoute(async(req,res)=>{
  const subject=String(req.body.subject||'').trim(),message=String(req.body.message||'').trim();
  if(!subject||subject.length>150||!message||message.length>4000)return res.status(400).json({error:'Enter a subject (max 150 characters) and a message (max 4000 characters).'});
+ const openT=await tenantDb(req,c=>c.query("SELECT 1 FROM support_tickets WHERE business_id=$1 AND status<>'closed' LIMIT 1",[req.auth.businessId]));
+ if(openT.rowCount)return res.status(409).json({error:'You already have an open ticket. Wait for it to be closed before opening a new one.'});
  for(let i=0;i<5;i++){
   const now=new Date(Date.now()+i*1000),tid=ticketIdFor(now);
   try{
    const q=await tenantDb(req,c=>c.query('INSERT INTO support_tickets(ticket_id,business_id,user_id,subject,message,created_at) VALUES($1,$2,$3,$4,$5,$6) RETURNING ticket_id,subject,message,status,created_at',[tid,req.auth.businessId,req.auth.sub||null,subject,message,now]));
    Telegram.notify('🎫 New ticket opened',{Ticket:'#'+tid,Subject:subject,From:req.auth.email,Message:message.slice(0,300)});
    return res.status(201).json({ticket:q.rows[0]});
-  }catch(e){if(e.code!=='23505')throw e;}
+  }catch(e){if(e.code==='23505'&&e.constraint==='support_tickets_one_open_idx')return res.status(409).json({error:'You already have an open ticket. Wait for it to be closed before opening a new one.'});if(e.code!=='23505')throw e;}
  }
  res.status(503).json({error:'Could not create the ticket. Please try again.'});
 }));
