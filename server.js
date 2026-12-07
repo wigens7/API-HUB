@@ -59,6 +59,13 @@ CREATE TABLE IF NOT EXISTS businesses (
  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','active','suspended')),
  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+CREATE TABLE IF NOT EXISTS support_tickets (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(), ticket_id TEXT NOT NULL UNIQUE,
+ business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+ user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+ subject TEXT NOT NULL, message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open',
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 ALTER TABLE businesses ADD COLUMN IF NOT EXISTS country TEXT;
 ALTER TABLE businesses ADD COLUMN IF NOT EXISTS mobile_number TEXT;
 ALTER TABLE businesses ADD COLUMN IF NOT EXISTS residential_address TEXT;
@@ -147,7 +154,7 @@ INSERT INTO subscriptions (business_id) SELECT id FROM businesses ON CONFLICT DO
 // restricted, non-superuser role (SET LOCAL ROLE). PostgreSQL row-level security then limits that role to
 // rows whose business_id equals app.business_id. The admin role has its own, narrower privilege set
 // (no password hashes, no API key hashes). If the context is missing, the policies match no rows.
-const tenantRows = ['kyc_submissions', 'cards', 'transactions', 'api_usage', 'api_keys', 'webhook_endpoints', 'subscriptions', 'audit_logs', 'business_verifications'];
+const tenantRows = ['kyc_submissions', 'cards', 'transactions', 'api_usage', 'api_keys', 'webhook_endpoints', 'subscriptions', 'audit_logs', 'business_verifications', 'support_tickets'];
 // finance tables get RLS and grants from lib/schema.js
 const TENANT_PREDICATE = `business_id = NULLIF(current_setting('app.business_id', true), '')::uuid`;
 const security = `
@@ -184,6 +191,8 @@ GRANT SELECT, INSERT ON transactions TO zytrelix_tenant;
 GRANT SELECT, INSERT ON api_usage TO zytrelix_tenant;
 GRANT INSERT ON audit_logs TO zytrelix_tenant;
 GRANT SELECT ON subscriptions TO zytrelix_tenant;
+GRANT SELECT, INSERT ON support_tickets TO zytrelix_tenant;
+GRANT SELECT, UPDATE (status) ON support_tickets TO zytrelix_admin;
 GRANT SELECT (id, business_id, business_name, country_of_incorporation, website_url, founder_full_name, founder_email, certificate_name, certificate_mime, certificate_size, status, submitted_at, reviewed_at) ON business_verifications TO zytrelix_tenant;
 GRANT INSERT (business_id, business_name, country_of_incorporation, website_url, founder_full_name, founder_email, certificate_name, certificate_mime, certificate_size, certificate_data, status, submitted_at) ON business_verifications TO zytrelix_tenant;
 GRANT UPDATE (business_name, country_of_incorporation, website_url, founder_full_name, founder_email, certificate_name, certificate_mime, certificate_size, certificate_data, status, submitted_at, reviewed_at) ON business_verifications TO zytrelix_tenant;
@@ -421,6 +430,24 @@ app.post('/api/keys', biz, requireSubscription, asyncRoute(async(req,res)=>{cons
  if(out.error)return res.status(403).json({error:out.error});res.status(201).json({key:out.key,secret:raw,warning:'Copy this key now. It will not be shown again.'});}));
 app.delete('/api/keys/:id', biz, asyncRoute(async(req,res)=>{if(!UUID_RE.test(req.params.id))return res.status(404).json({error:'Active API key not found.'});const q=await tenantDb(req,async c=>{const r=await c.query('UPDATE api_keys SET revoked_at=NOW() WHERE id=$1 AND business_id=$2 AND revoked_at IS NULL RETURNING id',[req.params.id,req.auth.businessId]);if(r.rowCount)await auditEvent(c,req.auth,'api_key.revoked',{keyId:req.params.id},req.ip);return r;});if(!q.rowCount)return res.status(404).json({error:'Active API key not found.'});res.json({ok:true});}));
 app.get('/api/kyc', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query(`SELECT k.id,k.customer_email,k.customer_name,k.country,k.status,e.public_id AS customer_id,k.created_at,k.updated_at FROM kyc_submissions k LEFT JOIN end_users e ON e.id=k.end_user_id WHERE k.business_id=$1 ORDER BY k.created_at DESC LIMIT 100`,[req.auth.businessId]));res.json({submissions:q.rows});}));
+// Ticket ID = HHmmss + YYYY + DD + MM of creation (Haiti time), e.g. 01:20:43 on 07 Dec 2026 -> 01204320260712
+function ticketIdFor(d){
+ const p=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'America/Port-au-Prince',hour12:false,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}).formatToParts(d).map(x=>[x.type,x.value]));
+ return (p.hour==='24'?'00':p.hour)+p.minute+p.second+p.year+p.day+p.month;
+}
+app.get('/api/tickets', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query('SELECT ticket_id,subject,message,status,created_at FROM support_tickets WHERE business_id=$1 ORDER BY created_at DESC LIMIT 100',[req.auth.businessId]));res.json({tickets:q.rows});}));
+app.post('/api/tickets', biz, asyncRoute(async(req,res)=>{
+ const subject=String(req.body.subject||'').trim(),message=String(req.body.message||'').trim();
+ if(!subject||subject.length>150||!message||message.length>4000)return res.status(400).json({error:'Enter a subject (max 150 characters) and a message (max 4000 characters).'});
+ for(let i=0;i<5;i++){
+  const now=new Date(Date.now()+i*1000),tid=ticketIdFor(now);
+  try{
+   const q=await tenantDb(req,c=>c.query('INSERT INTO support_tickets(ticket_id,business_id,user_id,subject,message,created_at) VALUES($1,$2,$3,$4,$5,$6) RETURNING ticket_id,subject,message,status,created_at',[tid,req.auth.businessId,req.auth.sub||null,subject,message,now]));
+   return res.status(201).json({ticket:q.rows[0]});
+  }catch(e){if(e.code!=='23505')throw e;}
+ }
+ res.status(503).json({error:'Could not create the ticket. Please try again.'});
+}));
 app.get('/api/customers', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query('SELECT * FROM end_users WHERE business_id=$1 ORDER BY created_at DESC LIMIT 200',[req.auth.businessId]));res.json({customers:q.rows.map(F.customerView)});}));
 function validCardholderBirthDate(value){
  const m=/^(0[1-9]|[12][0-9]|3[01])\/(0[1-9]|1[0-2])\/([0-9]{4})$/.exec(String(value||''));
