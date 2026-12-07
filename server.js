@@ -482,13 +482,18 @@ app.post('/api/tickets', biz, asyncRoute(async(req,res)=>{
  res.status(503).json({error:'Could not create the ticket. Please try again.'});
 }));
 app.get('/api/customers', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query('SELECT * FROM end_users WHERE business_id=$1 ORDER BY created_at DESC LIMIT 200',[req.auth.businessId]));res.json({customers:q.rows.map(F.customerView)});}));
-function validCardholderBirthDate(value){
- const m=/^(0[1-9]|[12][0-9]|3[01])\/(0[1-9]|1[0-2])\/([0-9]{4})$/.exec(String(value||''));
- if(!m)return false;
- const day=Number(m[1]),month=Number(m[2]),year=Number(m[3]);
+// Accepts DD/MM/YYYY or YYYY-MM-DD; returns YYYY-MM-DD (the format ZiiroPay documents) or null.
+function normalizeBirthDate(value){
+ const v=String(value||'').trim();
+ let day,month,year,m;
+ if((m=/^(\d{2})\/(\d{2})\/(\d{4})$/.exec(v))){day=+m[1];month=+m[2];year=+m[3];}
+ else if((m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(v))){year=+m[1];month=+m[2];day=+m[3];}
+ else return null;
  const d=new Date(Date.UTC(year,month-1,day));
- return d.getUTCFullYear()===year&&d.getUTCMonth()===month-1&&d.getUTCDate()===day&&d.getTime()<=Date.now();
+ if(!(d.getUTCFullYear()===year&&d.getUTCMonth()===month-1&&d.getUTCDate()===day&&d.getTime()<=Date.now()&&year>=1900))return null;
+ return String(year).padStart(4,'0')+'-'+String(month).padStart(2,'0')+'-'+String(day).padStart(2,'0');
 }
+function validCardholderBirthDate(value){return normalizeBirthDate(value)!==null;}
 function decodeCardholderIdImage(value){
  if(typeof value!=='string'||!value||value.length>9000000||!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value))return null;
  const data=Buffer.from(value,'base64');
@@ -544,7 +549,7 @@ app.post('/api/customers/:id/kyc', biz, requireActiveBusiness, asyncRoute(async(
  const validMoney=value=>/^\d+(?:\.\d{1,2})?$/.test(value)&&Number.isFinite(Number(value))&&Number(value)>=0&&value.length<=20;
  const idImage=decodeCardholderIdImage(body.id_front_image);
  if(!validCardholderBirthDate(dateOfBirth)||!idNumber||idNumber.length>100||!placeOfBirth||placeOfBirth.length>120||!['National ID','Passport',"Driver's License"].includes(idType)||!line1||line1.length>200||!city||city.length>100||!stateRegion||stateRegion.length>100||!postalCode||postalCode.length>24||!occupation||occupation.length>100||!['Employed','Self-employed','Unemployed','Student','Retired'].includes(employmentStatus)||!['Personal','Business','Online purchases','Travel','Savings','Other'].includes(accountPurpose)||!validMoney(annualSalary)||!validMoney(expectedVolume)||!idImage)return res.status(400).json({error:'Check the required verification fields. Use a valid date, amounts, and a JPG or PNG image no larger than 6.5 MB.'});
- const providerBody={id_number:idNumber,phone_number:phone.nationalNumber,date_of_birth:dateOfBirth,dial_code:'+'+phone.countryCallingCode,id_front_image:body.id_front_image,line1,state:stateRegion,postal_code:postalCode,city,country:country3,id_type:idType,occupation,employment_status:employmentStatus,account_purpose:accountPurpose,annual_salary:annualSalary,expected_monthly_volume:expectedVolume,place_of_birth:placeOfBirth};
+ const providerBody={id_number:idNumber,phone_number:phone.nationalNumber,date_of_birth:normalizeBirthDate(dateOfBirth),dial_code:'+'+phone.countryCallingCode,id_front_image:body.id_front_image,line1,state:stateRegion,postal_code:postalCode,city,country:country3,id_type:idType,occupation,employment_status:employmentStatus,account_purpose:accountPurpose,annual_salary:annualSalary,expected_monthly_volume:expectedVolume,place_of_birth:placeOfBirth};
  await F.submitKyc(req.auth.businessId,customer,providerBody,req.ip);
  await auditEvent(pool,{businessId:req.auth.businessId},'kyc.submit',{customer:customer.public_id},req.ip).catch(()=>{});
  Telegram.notify('🪪 New KYC submitted',{Customer:customer.public_id,Name:customer.first_name+' '+customer.last_name,Email:customer.email,Business:req.auth.businessId});
