@@ -8,6 +8,7 @@ http.createServer((req, res) => {
  const u = new URL(req.url, 'http://x'); const q = u.searchParams; const p = u.pathname;
  let body = ''; req.on('data', d => body += d); req.on('end', () => {
   if (p === '/__ctl') { const c = JSON.parse(body || '{}'); if (c.kycStatus) state.kyc[c.email] = c.kycStatus; if (c.behavior) Object.assign(state.behavior, c.behavior); if (c.history) state.history = c.history; if (c.reset) { state.behavior = {}; state.calls = []; } if (c.calls) return json(res, 200, { calls: state.calls }); return json(res, 200, { ok: true }); }
+  if (req.url.length > 8000) return json(res, 414, { success: false, message: 'URI too long' });
   if (q.get('public_key') !== KEY) return json(res, 401, { success: false, message: 'Invalid public key' });
   state.calls.push(`${req.method} ${p}`);
   const beh = state.behavior[p];
