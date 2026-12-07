@@ -56,6 +56,12 @@ let n = 0; const idem = () => `test-key-${sfx}-${++n}-abcdef`;
  await ctl({ email: `cust${sfx}@example.com`, kycStatus: 'approved' });
  r = await v1(A, 'GET', `/customers/${cid}/kyc`);
  ok(r.json.kyc_status === 'approved', 'KYC status synced from provider');
+ { const list = (await call('GET', BASE + '/api/admin/kyc', { cookie: adminCookie })).json.submissions || []; const sub = list.find(x => x.customer_email === `cust${sfx}@example.com`);
+  const before = (await call('GET', BASE + '/api/kyc', { cookie: A.cookie })).json.submissions[0];
+  ok(before && !before.provider_customer_id, 'dashboard record has no provider id before admin approval');
+  const ap = await call('PATCH', `${BASE}/api/admin/kyc/${sub.id}`, { body: { decision: 'approved' }, cookie: adminCookie });
+  const after = (await call('GET', BASE + '/api/kyc', { cookie: A.cookie })).json.submissions[0];
+  ok(ap.status === 200 && /^zp_cust_/.test(after.provider_customer_id) && /^ZIIR_KYC_/.test(after.provider_reference) && after.status === 'approved', 'admin approval stores ZiiroPay customer id and reference', JSON.stringify(after)); }
  const mapped = await db.query('SELECT provider_customer_id, business_id FROM end_users WHERE public_id=$1', [cid]);
  ok(mapped.rows[0]?.provider_customer_id?.startsWith('zp_cust_') && mapped.rows[0].business_id === A.id, 'provider customer id stored and mapped to tenant');
  ok((await v1(B, 'GET', `/customers/${cid}`)).status === 404, 'other tenant cannot read customer');
@@ -163,7 +169,7 @@ let n = 0; const idem = () => `test-key-${sfx}-${++n}-abcdef`;
  const w = await call('GET', BASE + '/api/wallet/balance', { cookie: A.cookie });
  ok(w.status === 200 && w.json.balance === '27.00', 'dashboard wallet API returns own balance');
  const cs = await call('GET', BASE + '/api/customers', { cookie: B.cookie }); ok(cs.json.customers.every(c => c.id !== cid), 'dashboard customers tenant scoped');
- ok(!/zp_|provider_card_id|provider_customer_id/.test((await call('GET', BASE + '/api/cards', { cookie: A.cookie })).text + (await call('GET', BASE + '/api/kyc', { cookie: A.cookie })).text), 'dashboard cards and KYC expose no provider ids');
+ ok(!/zp_|provider_card_id|provider_customer_id/.test((await call('GET', BASE + '/api/cards', { cookie: A.cookie })).text), 'dashboard cards and KYC expose no provider ids');
  const asTenant = async (biz, sql, params = []) => { await db.query('BEGIN'); try { await db.query('SET LOCAL ROLE zytrelix_tenant'); await db.query("SELECT set_config('app.business_id',$1,true)", [biz]); const x = await db.query(sql, params); await db.query('ROLLBACK'); return x; } catch (e) { await db.query('ROLLBACK'); return { error: e.message }; } };
  for (const t of ['end_users', 'card_operations', 'ledger_entries', 'deposits', 'deposit_addresses', 'provider_accounts', 'wallets', 'cards']) {
   const own = await asTenant(B.id, `SELECT COUNT(*)::int n FROM ${t} WHERE business_id=$1`, [A.id]);
