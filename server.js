@@ -280,6 +280,7 @@ async function initDb() {
  if (!JWT_SECRET || JWT_SECRET.length < 32) throw new Error('JWT_SECRET must be at least 32 characters.');
  await pool.query(schema + financeSchema + S.schema + OutboundWebhooks.schema);
  await pool.query(security + S.security);
+ await S.loadPrices();
  const adminEmail = (process.env.ADMIN_EMAIL || '').toLowerCase().trim();
  if (adminEmail && process.env.ADMIN_PASSWORD) {
   if (process.env.ADMIN_PASSWORD.length < 12) throw new Error('ADMIN_PASSWORD must be at least 12 characters.');
@@ -622,6 +623,15 @@ admin.get('/api-keys', asyncRoute(async(req,res)=>{const q=await adminDb(req,c=>
 admin.delete('/api-keys/:id', asyncRoute(async(req,res)=>{if(!UUID_RE.test(req.params.id))return res.status(404).json({error:'Active API key not found.'});const q=await adminDb(req,async c=>{const r=await c.query('UPDATE api_keys SET revoked_at=NOW() WHERE id=$1 AND revoked_at IS NULL RETURNING id,business_id',[req.params.id]);if(r.rowCount)await auditEvent(c,{sub:req.auth.sub,businessId:r.rows[0].business_id},'api_key.revoked_by_admin',{keyId:req.params.id},req.ip);return r;});if(!q.rowCount)return res.status(404).json({error:'Active API key not found.'});res.json({ok:true});}));
 admin.get('/transactions', asyncRoute(async(req,res)=>{const q=await adminDb(req,c=>c.query(`SELECT t.id,t.business_id,b.name AS business_name,t.provider_reference,t.type,t.amount,t.currency,t.status,t.created_at FROM transactions t JOIN businesses b ON b.id=t.business_id ORDER BY t.created_at DESC LIMIT 300`));res.json({transactions:q.rows});}));
 admin.get('/subscriptions', asyncRoute(async(req,res)=>{const q=await adminDb(req,c=>c.query(`SELECT b.id AS business_id,b.name AS business_name,b.status AS business_status,COALESCE(s.plan,'starter') AS plan,CASE WHEN s.status='active' AND (s.selected_at IS NULL OR s.period_end<=NOW()) THEN 'paused' ELSE COALESCE(s.status,'paused') END AS status,s.period_end,s.auto_renew,s.updated_at FROM businesses b LEFT JOIN subscriptions s ON s.business_id=b.id ORDER BY b.created_at DESC`));res.json({subscriptions:q.rows,plans:PLANS,statuses:SUBSCRIPTION_STATUSES});}));
+admin.get('/plan-prices', asyncRoute(async(req,res)=>{await S.loadPrices();res.json({plans:S.PLANS.map(p=>({id:p.id,name:p.name,priceCents:p.priceCents}))});}));
+admin.put('/plan-prices/:plan', asyncRoute(async(req,res)=>{
+ const cents=Math.round(Number(req.body.price)*100);
+ if(req.body.price===undefined||req.body.price===''||!Number.isFinite(cents))return res.status(400).json({error:'Enter a valid price in USD.'});
+ const before=S.planById(req.params.plan);const old=before&&before.priceCents;
+ const p=await S.setPrice(req.params.plan,cents);
+ await auditEvent(pool,{sub:req.auth.sub},'plan_price.updated',{plan:p.id,from:old,to:p.priceCents},req.ip).catch(()=>{});
+ res.json({plan:{id:p.id,name:p.name,priceCents:p.priceCents}});
+}));
 admin.patch('/subscriptions/:businessId', asyncRoute(async(req,res)=>{
  const {plan,status}=req.body;
  if(!UUID_RE.test(req.params.businessId))return res.status(404).json({error:'Business not found.'});
