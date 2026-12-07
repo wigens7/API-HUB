@@ -77,3 +77,30 @@
 .chat-item.active,.chat-item:hover{background:#f0f2f5}
 .chat-item b{display:block;font-size:13px}.chat-item span{display:block;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media(max-width:800px){.chat-split{grid-template-columns:1fr}.bubble{max-width:88%}}
+
+/* Auth redesign: split layout */
+#authScreen.auth-shell{display:grid;grid-template-columns:minmax(360px,5fr) 7fr;min-height:100vh;padding:0;gap:0;background:#f5f7fb;align-items:stretch;justify-content:stretch}
+#authScreen .auth-hero{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;justify-content:space-between;padding:40px 48px;color:#fff;overflow:hidden;background:radial-gradient(900px 500px at 10% -10%,#2a6fe0 0,transparent 60%),radial-gradient(700px 500px at 100% 100%,#0d8f87 0,transparent 55%),#091426}
+#authScreen .auth-hero .auth-brand{margin:0;justify-content:flex-start;text-align:left}
+#authScreen .auth-hero .auth-brand span{color:rgba(255,255,255,.6)}
+.hero-body h2{font-size:34px;line-height:1.15;margin:0 0 14px;font-weight:700;letter-spacing:-.02em;color:#fff}
+.hero-body>p{margin:0 0 26px;color:rgba(255,255,255,.75);font-size:15px;line-height:1.55;max-width:420px}
+.hero-card{width:300px;max-width:100%;aspect-ratio:1.586;border-radius:16px;padding:18px 20px;display:flex;flex-direction:column;justify-content:space-between;background:linear-gradient(135deg,rgba(255,255,255,.22),rgba(255,255,255,.06));border:1px solid rgba(255,255,255,.28);backdrop-filter:blur(8px);box-shadow:0 24px 50px rgba(0,0,0,.35);transform:rotate(-4deg);margin:0 0 30px 6px}
+.hc-top,.hc-bot{display:flex;justify-content:space-between;align-items:center;font-size:11px;letter-spacing:.12em;opacity:.9}.hc-top b{font-size:17px;font-style:italic;letter-spacing:0}
+.hc-chip{width:38px;height:28px;border-radius:6px;background:linear-gradient(135deg,#f3d9a0,#c9a24f)}
+.hc-num{font-size:17px;letter-spacing:.14em;font-family:ui-monospace,Menlo,monospace}
+.hero-points{list-style:none;margin:0;padding:0;display:grid;gap:14px}
+.hero-points li{display:grid;padding-left:16px;border-left:2px solid rgba(255,255,255,.35)}
+.hero-points b{font-size:14px}.hero-points span{font-size:13px;color:rgba(255,255,255,.65)}
+.hero-foot{font-size:12px;color:rgba(255,255,255,.5)}
+#authScreen .auth-panel{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:40px 24px;min-height:100vh}
+#authScreen .auth-card{width:min(100%,440px);padding:36px;border-radius:18px;box-shadow:0 20px 60px rgba(15,35,65,.08);border:1px solid #e8edf5;margin:0}
+#authScreen.register-mode .auth-panel{justify-content:flex-start}
+#authScreen.register-mode .auth-card{width:min(100%,780px);padding:32px}
+#authScreen .auth-card h1{font-size:28px;letter-spacing:-.02em;margin:6px 0 6px}
+#authScreen .auth-card input,#authScreen .auth-card select{min-height:46px;border-radius:10px;border:1px solid #d9e1ec;background:#fff;transition:border-color .15s,box-shadow .15s}
+#authScreen .auth-card input:focus,#authScreen .auth-card select:focus{outline:0;border-color:#2878e5;box-shadow:0 0 0 4px rgba(40,120,229,.15)}
+#authScreen .auth-card .btn.primary{min-height:48px;border-radius:10px;font-weight:600;background:linear-gradient(180deg,#3a86ee,#2468d6);box-shadow:0 8px 20px rgba(40,120,229,.3)}
+#authScreen .auth-card .btn.primary:hover{filter:brightness(1.05)}
+#authScreen .auth-bottom{margin-top:18px;color:#8491a3;font-size:12px;position:static}
+@media(max-width:900px){#authScreen.auth-shell{grid-template-columns:1fr}#authScreen .auth-hero{position:static;height:auto;padding:22px 20px 26px;gap:0}.hero-body,.hero-foot{display:none}#authScreen .auth-panel{min-height:0;padding:22px 14px 32px}#authScreen .auth-card{padding:26px 20px}}
