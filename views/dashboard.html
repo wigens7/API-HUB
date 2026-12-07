@@ -119,9 +119,10 @@
           <article class="panel"><div class="panel-head"><div><h2>Coming soon</h2><p class="muted">Remittance tools are not available in this dashboard yet.</p></div></div></article>
         </section>
         <section id="page-support" class="page">
-          <div class="page-head"><div><div class="eyebrow">SUPPORT</div><h1>Need assistance?</h1><p class="muted">Get help with your Zytrelix workspace.</p></div></div>
-          <article class="panel"><div class="panel-head"><div><h2>Support</h2><p class="muted">Live chat is not available. Create a ticket and our team will reply.</p></div></div><p id="ticketOpenNotice" class="muted hidden">You have an open ticket. You can open a new one after it is closed.</p><form id="ticketForm" class="form-stack"><label>Subject<input name="subject" maxlength="150" required></label><label>Message<textarea name="message" rows="5" maxlength="4000" required></textarea></label><button class="btn primary" type="submit">Create ticket</button></form></article>
-          <article class="panel"><div class="panel-head"><h2>My tickets</h2><button id="refreshTickets" class="btn secondary" type="button">↻ Refresh</button></div><div class="table-wrap"><table><thead><tr><th>TICKET</th><th>SUBJECT</th><th>STATUS</th><th>CREATED</th></tr></thead><tbody id="ticketRows"></tbody></table></div></article>
+          <div class="page-head"><div><div class="eyebrow">SUPPORT</div><h1>Need assistance?</h1><p class="muted">Open a ticket and chat with our team. One open ticket at a time.</p></div><button id="refreshTickets" class="btn secondary" type="button">↻ Refresh</button></div>
+          <article class="panel" id="ticketNewPanel"><div class="panel-head"><div><h2>New ticket</h2><p class="muted">Describe your issue in up to 800 characters.</p></div></div><form id="ticketForm" class="form-stack"><label>Subject<input name="subject" maxlength="150" required></label><label>Message<textarea name="message" rows="4" maxlength="800" required></textarea><small id="ticketNewCount">0/800</small></label><button class="btn primary" type="submit">Create ticket</button></form></article>
+          <div id="ticketChat" class="chat hidden"></div>
+          <article class="panel"><div class="panel-head"><h2>My tickets</h2></div><div class="table-wrap"><table><thead><tr><th>TICKET</th><th>SUBJECT</th><th>STATUS</th><th>CREATED</th></tr></thead><tbody id="ticketRows"></tbody></table></div></article>
         </section>
       </div>
     </main>

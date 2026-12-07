@@ -16,3 +16,9 @@ function initShell(pageNames, loaders, allowed){
  const start=location.hash.slice(1);if(pages.includes(start)&&start!=='overview')navigate(start);
  return navigate;
 }
+
+const CHAT_MAX=800;
+function chatThreadHTML(msgs,me,labels){let day='',out='';for(const m of msgs){const d=new Date(m.created_at),dk=d.toLocaleDateString();if(dk!==day){day=dk;out+='<div class="chat-day">'+esc(dk)+'</div>';}const mine=m.author===me;out+='<div class="bubble '+(mine?'me':'them')+'">'+(mine?'':'<span class="who">'+esc(labels[m.author]||m.author)+'</span>')+esc(m.message)+'<time>'+d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+'</time></div>';}return out||'<div class="chat-empty">No messages yet.</div>';}
+function chatComposerHTML(){return '<form class="chat-composer"><textarea name="message" rows="1" maxlength="'+CHAT_MAX+'" placeholder="Type a message" required></textarea><span class="count">0/'+CHAT_MAX+'</span><button type="submit" aria-label="Send">➤</button></form>';}
+function wireComposer(root,onSend){const f=root.querySelector('.chat-composer');if(!f)return;const ta=f.message,cnt=f.querySelector('.count');ta.addEventListener('input',()=>{ta.style.height='auto';ta.style.height=Math.min(ta.scrollHeight,120)+'px';cnt.textContent=ta.value.length+'/'+CHAT_MAX;});ta.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();f.requestSubmit();}});f.addEventListener('submit',async e=>{e.preventDefault();const v=ta.value.trim();if(!v)return;f.querySelector('button').disabled=true;try{await onSend(v);}catch(err){toast(err.message);}finally{const b=f.querySelector('button');if(b)b.disabled=false;}});}
+function scrollChat(root){const t=root.querySelector('.chat-thread');if(t)t.scrollTop=t.scrollHeight;}
