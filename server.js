@@ -14,6 +14,7 @@ const { providerRequest, redactProvider, P, configured: providerConfigured, PROV
 const F = require('./lib/finance');
 const ManualDeposits = require('./lib/manual-deposits');
 const S = require('./lib/subscriptions');
+const Telegram = require('./lib/telegram');
 const { depositOverview, PARTNER_RATE_LIMIT, ACTIVITY_SQL } = require('./lib/deposit-overview');
 const { financeSchema, financeTenantRows, financeSecurityGrants } = require('./lib/schema');
 const registerWallet = require('./routes/wallet');
@@ -376,6 +377,7 @@ app.post('/api/auth/register', authLimiter, asyncRoute(async (req,res) => {
     if (e.code==='23505') return res.status(409).json({error:e.constraint==='users_username_unique_idx'?'This username is already taken.':'An account with this email already exists.'});
     throw e;
   } finally { client.release(); }
+  Telegram.notify('🆕 New client registered',{Name:name,Username:username,Email:email,Country:country,Business:businessName});
   if (EmailOtp.enabled()) { clearSession(res); return res.status(202).json(await emailOtp.issue(registeredUser.id,'register')); }
   setSession(req,res,registeredUser);
   res.status(201).json({user:registeredUser,business:registeredBusiness,redirect:'/dashboard'});
@@ -444,6 +446,7 @@ app.post('/api/tickets', biz, asyncRoute(async(req,res)=>{
   const now=new Date(Date.now()+i*1000),tid=ticketIdFor(now);
   try{
    const q=await tenantDb(req,c=>c.query('INSERT INTO support_tickets(ticket_id,business_id,user_id,subject,message,created_at) VALUES($1,$2,$3,$4,$5,$6) RETURNING ticket_id,subject,message,status,created_at',[tid,req.auth.businessId,req.auth.sub||null,subject,message,now]));
+   Telegram.notify('🎫 New ticket opened',{Ticket:'#'+tid,Subject:subject,From:req.auth.email,Message:message.slice(0,300)});
    return res.status(201).json({ticket:q.rows[0]});
   }catch(e){if(e.code!=='23505')throw e;}
  }
@@ -515,6 +518,7 @@ app.post('/api/customers/:id/kyc', biz, requireActiveBusiness, asyncRoute(async(
  const providerBody={id_number:idNumber,phone_number:phone.nationalNumber,date_of_birth:dateOfBirth,dial_code:'+'+phone.countryCallingCode,id_front_image:body.id_front_image,line1,state:stateRegion,postal_code:postalCode,city,country:country3,id_type:idType,occupation,employment_status:employmentStatus,account_purpose:accountPurpose,annual_salary:annualSalary,expected_monthly_volume:expectedVolume,place_of_birth:placeOfBirth};
  await F.submitKyc(req.auth.businessId,customer,providerBody,req.ip);
  await auditEvent(pool,{businessId:req.auth.businessId},'kyc.submit',{customer:customer.public_id},req.ip).catch(()=>{});
+ Telegram.notify('🪪 New KYC submitted',{Customer:customer.public_id,Name:customer.first_name+' '+customer.last_name,Email:customer.email,Business:req.auth.businessId});
  const fresh=(await tenantDb(req,c=>c.query('SELECT * FROM end_users WHERE business_id=$1 AND public_id=$2',[req.auth.businessId,customerId]))).rows[0];
  res.status(201).json({customer:F.customerView(fresh),notice:'Verification details were forwarded to the card provider. Zytrelix does not store the identification image.'});
 }));
@@ -585,6 +589,7 @@ app.post('/api/business/verification', biz, requireSubscription, verificationSub
   const q=existing.rowCount
    ?await c.query("UPDATE business_verifications SET business_name=$2,country_of_incorporation=$3,website_url=$4,founder_full_name=$5,founder_email=$6,certificate_name=$7,certificate_mime=$8,certificate_size=$9,certificate_data=$10,status='pending',submitted_at=NOW(),reviewed_at=NULL WHERE business_id=$1 RETURNING status,submitted_at,certificate_name,certificate_size",values)
    :await c.query("INSERT INTO business_verifications(business_id,business_name,country_of_incorporation,website_url,founder_full_name,founder_email,certificate_name,certificate_mime,certificate_size,certificate_data,status,submitted_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending',NOW()) RETURNING status,submitted_at,certificate_name,certificate_size",values);
+  if(q.rowCount)Telegram.notify('🏢 Business verification submitted',{Business:businessName||req.auth.businessId,Country:country,Email:req.auth.email});
   if(q.rowCount)await auditEvent(c,req.auth,'business.verification_submitted',{countryOfIncorporation:country,certificateSize:certificate.size},req.ip);
   return q.rows[0]||null;
  });

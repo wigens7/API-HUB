@@ -2,6 +2,7 @@
 const express = require('express');
 const { scoped, pool, UUID_RE } = require('../lib/db');
 const F = require('../lib/finance');
+const Telegram = require('../lib/telegram');
 const { P, redactProvider, mapKycStatus } = require('../lib/provider');
 const registerWallet = require('./wallet');
 
@@ -51,6 +52,7 @@ module.exports = function partnerRouter({ auditEvent, providerMode }) {
   const u = await loadCustomer(req, req.params.id);
   await F.submitKyc(bid(req), u, req.body || {}, req.ip);
   await auditEvent(pool, { businessId: bid(req) }, 'kyc.submit', { customer: u.public_id }, req.ip).catch(() => {});
+  Telegram.notify('🪪 New KYC submitted (API)', { Customer: u.public_id, Name: u.first_name + ' ' + u.last_name, Email: u.email, Business: bid(req) });
   const fresh = await loadCustomer(req, req.params.id);
   res.status(201).json({ customer: F.customerView(fresh), notice: 'Identity document was forwarded for verification and is not stored by Zytrelix.' });
  }));
@@ -67,6 +69,7 @@ module.exports = function partnerRouter({ auditEvent, providerMode }) {
   if (!u) u = await F.createEndUser(bid(req), { email, first_name: first, last_name: last });
   await F.submitKyc(bid(req), u, req.body, req.ip);
   await auditEvent(pool, { businessId: bid(req) }, 'kyc.submit', { customer: u.public_id }, req.ip).catch(() => {});
+  Telegram.notify('🪪 New KYC submitted (API)', { Customer: u.public_id, Name: u.first_name + ' ' + u.last_name, Email: u.email, Business: bid(req) });
   const fresh = await loadCustomer(req, u.public_id);
   res.status(201).json({ customer_id: fresh.public_id, kyc_status: fresh.kyc_status, notice: 'Identity document was forwarded for verification and is not stored by Zytrelix.' });
  }));
