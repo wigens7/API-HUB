@@ -23,7 +23,7 @@ async function mkBusiness(tag) {
  if(chosen.status!==201)throw new Error('Starter activation failed with HTTP '+chosen.status);
  return { cookie, id: j.business.id, email };
 }
-const KYC = { id_number: 'A1234567', phone_number: '50930000000', date_of_birth: '1990-01-01', dial_code: '+509', id_front_image: 'aGVsbG8=', line1: '1 Rue Test', state: 'Ouest', postal_code: 'HT6110', city: 'Port-au-Prince', country: 'HTI', id_type: 'passport', occupation: 'engineer', employment_status: 'employed', account_purpose: 'spending', annual_salary: '20000', expected_monthly_volume: '1000', place_of_birth: 'Port-au-Prince' };
+const KYC = { id_number: 'A1234567', phone_number: '50930000000', date_of_birth: '1990-01-01', dial_code: '+509', id_front_image: Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]), Buffer.from('fake-id-image')]).toString('base64'), line1: '1 Rue Test', state: 'Ouest', postal_code: 'HT6110', city: 'Port-au-Prince', country: 'HTI', id_type: 'passport', occupation: 'engineer', employment_status: 'employed', account_purpose: 'spending', annual_salary: '20000', expected_monthly_volume: '1000', place_of_birth: 'Port-au-Prince' };
 let n = 0; const idem = () => `test-key-${sfx}-${++n}-abcdef`;
 
 (async () => {
@@ -62,6 +62,12 @@ let n = 0; const idem = () => `test-key-${sfx}-${++n}-abcdef`;
   const ap = await call('PATCH', `${BASE}/api/admin/kyc/${sub.id}`, { body: { decision: 'approved' }, cookie: adminCookie });
   const after = (await call('GET', BASE + '/api/kyc', { cookie: A.cookie })).json.submissions[0];
   ok(ap.status === 200 && /^zp_cust_/.test(after.provider_customer_id) && /^ZIIR_KYC_/.test(after.provider_reference) && after.status === 'approved', 'admin approval stores ZiiroPay customer id and reference', JSON.stringify(after)); }
+ { const list2 = (await call('GET', BASE + '/api/admin/kyc', { cookie: adminCookie })).json.submissions; const s2 = list2.find(x => x.customer_email === `cust${sfx}@example.com`);
+  const dl = await fetch(`${BASE}/api/admin/kyc/${s2.id}/document`, { headers: { cookie: adminCookie, 'x-zytrelix-client': 'web' } }); const buf = Buffer.from(await dl.arrayBuffer());
+  ok(s2.has_document && dl.status === 200 && dl.headers.get('content-type') === 'image/png' && buf.subarray(8).toString() === 'fake-id-image', 'admin can view the stored identity document', String(dl.status));
+  ok((await fetch(`${BASE}/api/admin/kyc/${s2.id}/document`, { headers: { cookie: A.cookie, 'x-zytrelix-client': 'web' } })).status === 403, 'business cannot download identity documents');
+  ok(!/id_document/.test((await call('GET', BASE + '/api/kyc', { cookie: A.cookie })).text), 'business KYC list does not expose the document');
+  const raw = await db.query('SELECT id_document FROM kyc_submissions WHERE id=$1', [s2.id]); ok(raw.rows[0].id_document && !raw.rows[0].id_document.includes(Buffer.from('fake-id-image')), 'document is encrypted at rest'); }
  const mapped = await db.query('SELECT provider_customer_id, business_id FROM end_users WHERE public_id=$1', [cid]);
  ok(mapped.rows[0]?.provider_customer_id?.startsWith('zp_cust_') && mapped.rows[0].business_id === A.id, 'provider customer id stored and mapped to tenant');
  ok((await v1(B, 'GET', `/customers/${cid}`)).status === 404, 'other tenant cannot read customer');
