@@ -31,7 +31,8 @@ loadKeys=()=>loadSubscriptionGatedKeys(loadVerifiedKeys);
 const loadDepositDetails=loadWallet;
 loadWallet=loadDepositOverview;
 if(typeof initAccountSettingsUI==='function')initAccountSettingsUI();
-async function loadTickets(){const d=await api('/api/tickets');setRows('#ticketRows',d.tickets.map(t=>'<tr><td><b>#'+esc(t.ticket_id)+'</b></td><td>'+esc(t.subject)+'</td><td>'+esc(t.status)+'</td><td>'+date(t.created_at)+'</td></tr>').join(''),4);}
+async function loadTickets(){const d=await api('/api/tickets');setRows('#ticketRows',d.tickets.map(t=>'<tr><td><b>#'+esc(t.ticket_id)+'</b></td><td>'+esc(t.subject)+(t.replies.length?'<div class="muted">'+t.replies.map(r=>'<p><b>'+(r.author==='admin'?'Support':'You')+':</b> '+esc(r.message)+'</p>').join('')+'</div>':'')+(t.status!=='closed'?'<form class="ticket-reply" data-ticket="'+esc(t.ticket_id)+'"><input name="message" maxlength="4000" placeholder="Reply" required> <button class="btn secondary" type="submit">Send</button></form>':'')+'</td><td>'+esc(t.status)+'</td><td>'+date(t.created_at)+'</td></tr>').join(''),4);}
+document.addEventListener('submit',async e=>{const f=e.target.closest('.ticket-reply');if(!f)return;e.preventDefault();try{await api('/api/tickets/'+f.dataset.ticket+'/reply',{method:'POST',body:JSON.stringify({message:f.message.value})});toast('Reply sent.');await loadTickets();}catch(err){toast(err.message);}});
 const navigate=initShell(pageNames,{overview:loadDashboard,wallet:loadWallet,cards:loadCards,subscription:loadSubscription,support:loadTickets,keys:loadKeys,transactions:loadTransactions,usage:loadUsage,settings:()=>typeof loadAccountSettings==='function'?loadAccountSettings():Promise.reject(new Error('Reload the page to load Account Settings.'))});
 initSubscriptionUI();
 initDepositUI();

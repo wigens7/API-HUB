@@ -67,6 +67,12 @@ CREATE TABLE IF NOT EXISTS support_tickets (
  subject TEXT NOT NULL, message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open',
  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+CREATE TABLE IF NOT EXISTS ticket_replies (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(), ticket_uuid UUID NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+ business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+ author TEXT NOT NULL CHECK (author IN ('admin','client')), message TEXT NOT NULL,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 ALTER TABLE businesses ADD COLUMN IF NOT EXISTS country TEXT;
 ALTER TABLE businesses ADD COLUMN IF NOT EXISTS mobile_number TEXT;
 ALTER TABLE businesses ADD COLUMN IF NOT EXISTS residential_address TEXT;
@@ -155,7 +161,7 @@ INSERT INTO subscriptions (business_id) SELECT id FROM businesses ON CONFLICT DO
 // restricted, non-superuser role (SET LOCAL ROLE). PostgreSQL row-level security then limits that role to
 // rows whose business_id equals app.business_id. The admin role has its own, narrower privilege set
 // (no password hashes, no API key hashes). If the context is missing, the policies match no rows.
-const tenantRows = ['kyc_submissions', 'cards', 'transactions', 'api_usage', 'api_keys', 'webhook_endpoints', 'subscriptions', 'audit_logs', 'business_verifications', 'support_tickets'];
+const tenantRows = ['kyc_submissions', 'cards', 'transactions', 'api_usage', 'api_keys', 'webhook_endpoints', 'subscriptions', 'audit_logs', 'business_verifications', 'support_tickets', 'ticket_replies'];
 // finance tables get RLS and grants from lib/schema.js
 const TENANT_PREDICATE = `business_id = NULLIF(current_setting('app.business_id', true), '')::uuid`;
 const security = `
@@ -194,6 +200,9 @@ GRANT INSERT ON audit_logs TO zytrelix_tenant;
 GRANT SELECT ON subscriptions TO zytrelix_tenant;
 GRANT SELECT, INSERT ON support_tickets TO zytrelix_tenant;
 GRANT SELECT, UPDATE (status) ON support_tickets TO zytrelix_admin;
+GRANT SELECT ON ticket_replies TO zytrelix_tenant;
+GRANT INSERT (ticket_uuid, business_id, author, message) ON ticket_replies TO zytrelix_tenant;
+GRANT SELECT, INSERT ON ticket_replies TO zytrelix_admin;
 GRANT SELECT (id, business_id, business_name, country_of_incorporation, website_url, founder_full_name, founder_email, certificate_name, certificate_mime, certificate_size, status, submitted_at, reviewed_at) ON business_verifications TO zytrelix_tenant;
 GRANT INSERT (business_id, business_name, country_of_incorporation, website_url, founder_full_name, founder_email, certificate_name, certificate_mime, certificate_size, certificate_data, status, submitted_at) ON business_verifications TO zytrelix_tenant;
 GRANT UPDATE (business_name, country_of_incorporation, website_url, founder_full_name, founder_email, certificate_name, certificate_mime, certificate_size, certificate_data, status, submitted_at, reviewed_at) ON business_verifications TO zytrelix_tenant;
@@ -438,7 +447,22 @@ function ticketIdFor(d){
  const p=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'America/Port-au-Prince',hour12:false,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}).formatToParts(d).map(x=>[x.type,x.value]));
  return (p.hour==='24'?'00':p.hour)+p.minute+p.second+p.year+p.day+p.month;
 }
-app.get('/api/tickets', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query('SELECT ticket_id,subject,message,status,created_at FROM support_tickets WHERE business_id=$1 ORDER BY created_at DESC LIMIT 100',[req.auth.businessId]));res.json({tickets:q.rows});}));
+app.get('/api/tickets', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query(`SELECT t.ticket_id,t.subject,t.message,t.status,t.created_at,COALESCE((SELECT json_agg(json_build_object('author',r.author,'message',r.message,'created_at',r.created_at) ORDER BY r.created_at) FROM ticket_replies r WHERE r.ticket_uuid=t.id),'[]'::json) AS replies FROM support_tickets t WHERE t.business_id=$1 ORDER BY t.created_at DESC LIMIT 100`,[req.auth.businessId]));res.json({tickets:q.rows});}));
+app.post('/api/tickets/:ticketId/reply', biz, asyncRoute(async(req,res)=>{
+ const message=String(req.body.message||'').trim();
+ if(!message||message.length>4000)return res.status(400).json({error:'Enter a message (max 4000 characters).'});
+ const t=await tenantDb(req,async c=>{
+  const q=await c.query('SELECT id,status,subject FROM support_tickets WHERE business_id=$1 AND ticket_id=$2',[req.auth.businessId,String(req.params.ticketId)]);
+  if(!q.rowCount)return null;
+  if(q.rows[0].status==='closed')return {closed:true};
+  await c.query("INSERT INTO ticket_replies(ticket_uuid,business_id,author,message) VALUES($1,$2,'client',$3)",[q.rows[0].id,req.auth.businessId,message]);
+  return q.rows[0];
+ });
+ if(!t)return res.status(404).json({error:'Ticket not found.'});
+ if(t.closed)return res.status(409).json({error:'This ticket is closed. Open a new ticket.'});
+ Telegram.notify('💬 Client replied on ticket',{Ticket:'#'+req.params.ticketId,Subject:t.subject,Message:message.slice(0,300)});
+ res.status(201).json({ok:true});
+}));
 app.post('/api/tickets', biz, asyncRoute(async(req,res)=>{
  const subject=String(req.body.subject||'').trim(),message=String(req.body.message||'').trim();
  if(!subject||subject.length>150||!message||message.length>4000)return res.status(400).json({error:'Enter a subject (max 150 characters) and a message (max 4000 characters).'});
@@ -655,6 +679,27 @@ admin.patch('/subscriptions/:businessId', asyncRoute(async(req,res)=>{
  });
  if(!row)return res.status(404).json({error:'Business not found.'});
  res.json({subscription:S.view(row)});
+}));
+admin.get('/tickets', asyncRoute(async(req,res)=>{const q=await adminDb(req,c=>c.query(`SELECT t.ticket_id,t.subject,t.message,t.status,t.created_at,b.name AS business_name,b.email AS business_email,COALESCE((SELECT json_agg(json_build_object('author',r.author,'message',r.message,'created_at',r.created_at) ORDER BY r.created_at) FROM ticket_replies r WHERE r.ticket_uuid=t.id),'[]'::json) AS replies FROM support_tickets t JOIN businesses b ON b.id=t.business_id ORDER BY (t.status='closed'),t.created_at DESC LIMIT 200`));res.json({tickets:q.rows});}));
+admin.post('/tickets/:ticketId/reply', asyncRoute(async(req,res)=>{
+ const message=String(req.body.message||'').trim();
+ if(!message||message.length>4000)return res.status(400).json({error:'Enter a reply (max 4000 characters).'});
+ const ok=await adminDb(req,async c=>{
+  const q=await c.query('SELECT id,business_id FROM support_tickets WHERE ticket_id=$1',[String(req.params.ticketId)]);
+  if(!q.rowCount)return false;
+  await c.query("INSERT INTO ticket_replies(ticket_uuid,business_id,author,message) VALUES($1,$2,'admin',$3)",[q.rows[0].id,q.rows[0].business_id,message]);
+  await c.query("UPDATE support_tickets SET status='answered' WHERE id=$1 AND status<>'closed'",[q.rows[0].id]);
+  await auditEvent(c,{sub:req.auth.sub,businessId:q.rows[0].business_id},'ticket.replied',{ticket:req.params.ticketId},req.ip);
+  return true;
+ });
+ if(!ok)return res.status(404).json({error:'Ticket not found.'});
+ res.status(201).json({ok:true});
+}));
+admin.patch('/tickets/:ticketId', asyncRoute(async(req,res)=>{
+ const status=req.body.status;if(!['open','closed'].includes(status))return res.status(400).json({error:'status must be open or closed.'});
+ const q=await adminDb(req,c=>c.query('UPDATE support_tickets SET status=$1 WHERE ticket_id=$2 RETURNING ticket_id,status',[status,String(req.params.ticketId)]));
+ if(!q.rowCount)return res.status(404).json({error:'Ticket not found.'});
+ res.json({ticket:q.rows[0]});
 }));
 admin.get('/audit', asyncRoute(async(req,res)=>{const q=await adminDb(req,c=>c.query('SELECT id,business_id,actor_user_id,action,details,ip,created_at FROM audit_logs ORDER BY created_at DESC LIMIT 150'));res.json({logs:q.rows});}));
 // ---- finance admin (admin role only) ----
