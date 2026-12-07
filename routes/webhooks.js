@@ -16,7 +16,7 @@ function sanitize(v, depth = 0) {
 
 module.exports = function webhookHandler() {
  return asyncRoute(async (req, res) => {
-  const secret = process.env.PROVIDER_WEBHOOK_SECRET;
+  const secret = process.env.ZIIROPAY_WEBHOOK_SECRET;
   if (!secret) return res.status(503).json({ error: 'Webhook is not configured.' });
   const given = req.params.token || req.get('x-zytrelix-webhook-secret') || '';
   if (!safeEqual(given, secret)) return res.status(401).json({ error: 'Unauthorized.' });

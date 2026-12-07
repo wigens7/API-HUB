@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),crypto=require('node:crypto'),jwt=req
 const target=new URL(process.env.TEST_DATABASE_URL||'postgresql://localhost/missing');
 if(!['localhost','127.0.0.1'].includes(target.hostname)||!target.pathname.endsWith('_manual_deposit_test'))throw Error('Use a disposable local *_manual_deposit_test database.');
 process.env.DATABASE_URL=target.href;process.env.JWT_SECRET=crypto.randomBytes(48).toString('hex');process.env.AUTH_EMAIL_OTP_ENABLED='true';delete process.env.DEPOSIT_MODE;delete process.env.ADMIN_EMAIL;delete process.env.ADMIN_PASSWORD;
-process.env.ZIIROPAY_PUBLIC_KEY=crypto.randomUUID(); // Existence only; all provider access is forbidden below.
+process.env.ZIIROPAY_API_KEY=crypto.randomUUID(); // Existence only; all provider access is forbidden below.
 const {app,initDb,pool}=require('../server'),C=require('../lib/chain-deposits'),F=require('../lib/finance'),{P}=require('../lib/provider'),{scoped}=require('../lib/db');
 const fixtures=new Map();let chainCalls=0,providerCalls=0,failChain=false;
 C.verifyTransfer=async(chain,id)=>{chainCalls++;if(failChain)throw Object.assign(new Error('Blockchain verification unavailable.'),{status:503});const proof=fixtures.get(chain+':'+id);if(!proof)throw Object.assign(new Error('No verified transfer found.'),{status:422});return {...proof};};
