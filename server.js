@@ -60,22 +60,6 @@ CREATE TABLE IF NOT EXISTS businesses (
  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','active','suspended')),
  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-CREATE TABLE IF NOT EXISTS support_tickets (
- id UUID PRIMARY KEY DEFAULT gen_random_uuid(), ticket_id TEXT NOT NULL UNIQUE,
- business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
- user_id UUID REFERENCES users(id) ON DELETE SET NULL,
- subject TEXT NOT NULL, message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open',
- created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-CREATE TABLE IF NOT EXISTS ticket_replies (
- id UUID PRIMARY KEY DEFAULT gen_random_uuid(), ticket_uuid UUID NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
- business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
- author TEXT NOT NULL CHECK (author IN ('admin','client')), message TEXT NOT NULL,
- created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-DO $$ BEGIN
- CREATE UNIQUE INDEX IF NOT EXISTS support_tickets_one_open_idx ON support_tickets(business_id) WHERE status <> 'closed';
-EXCEPTION WHEN unique_violation THEN RAISE NOTICE 'one-open-ticket index skipped: existing business has several open tickets'; END $$;
 ALTER TABLE businesses ADD COLUMN IF NOT EXISTS country TEXT;
 ALTER TABLE businesses ADD COLUMN IF NOT EXISTS mobile_number TEXT;
 ALTER TABLE businesses ADD COLUMN IF NOT EXISTS residential_address TEXT;
@@ -104,6 +88,22 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS last_name TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS username TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS date_of_birth DATE;
 CREATE UNIQUE INDEX IF NOT EXISTS users_username_unique_idx ON users(LOWER(username)) WHERE username IS NOT NULL;
+CREATE TABLE IF NOT EXISTS support_tickets (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(), ticket_id TEXT NOT NULL UNIQUE,
+ business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+ user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+ subject TEXT NOT NULL, message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open',
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS ticket_replies (
+ id UUID PRIMARY KEY DEFAULT gen_random_uuid(), ticket_uuid UUID NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+ business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+ author TEXT NOT NULL CHECK (author IN ('admin','client')), message TEXT NOT NULL,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+DO $$ BEGIN
+ CREATE UNIQUE INDEX IF NOT EXISTS support_tickets_one_open_idx ON support_tickets(business_id) WHERE status <> 'closed';
+EXCEPTION WHEN unique_violation THEN RAISE NOTICE 'one-open-ticket index skipped: existing business has several open tickets'; END $$;
 ${EmailOtp.schema}
 ${Account.schema}
 CREATE TABLE IF NOT EXISTS api_keys (
