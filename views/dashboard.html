@@ -120,7 +120,8 @@
         </section>
         <section id="page-support" class="page">
           <div class="page-head"><div><div class="eyebrow">SUPPORT</div><h1>Need assistance?</h1><p class="muted">Get help with your Zytrelix workspace.</p></div></div>
-          <article class="panel"><div class="panel-head"><div><h2>Support</h2><p class="muted">Support messaging is not connected to this dashboard yet.</p></div></div></article>
+          <article class="panel"><div class="panel-head"><div><h2>Support</h2><p class="muted">Live chat is not available. Create a ticket and our team will reply.</p></div></div><form id="ticketForm" class="form-stack"><label>Subject<input name="subject" maxlength="150" required></label><label>Message<textarea name="message" rows="5" maxlength="4000" required></textarea></label><button class="btn primary" type="submit">Create ticket</button></form></article>
+          <article class="panel"><div class="panel-head"><h2>My tickets</h2><button id="refreshTickets" class="btn secondary" type="button">↻ Refresh</button></div><div class="table-wrap"><table><thead><tr><th>TICKET</th><th>SUBJECT</th><th>STATUS</th><th>CREATED</th></tr></thead><tbody id="ticketRows"></tbody></table></div></article>
         </section>
       </div>
     </main>

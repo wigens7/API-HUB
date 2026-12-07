@@ -31,7 +31,8 @@ loadKeys=()=>loadSubscriptionGatedKeys(loadVerifiedKeys);
 const loadDepositDetails=loadWallet;
 loadWallet=loadDepositOverview;
 if(typeof initAccountSettingsUI==='function')initAccountSettingsUI();
-const navigate=initShell(pageNames,{overview:loadDashboard,wallet:loadWallet,cards:loadCards,subscription:loadSubscription,keys:loadKeys,transactions:loadTransactions,usage:loadUsage,settings:()=>typeof loadAccountSettings==='function'?loadAccountSettings():Promise.reject(new Error('Reload the page to load Account Settings.'))});
+async function loadTickets(){const d=await api('/api/tickets');setRows('#ticketRows',d.tickets.map(t=>'<tr><td><b>#'+esc(t.ticket_id)+'</b></td><td>'+esc(t.subject)+'</td><td>'+esc(t.status)+'</td><td>'+date(t.created_at)+'</td></tr>').join(''),4);}
+const navigate=initShell(pageNames,{overview:loadDashboard,wallet:loadWallet,cards:loadCards,subscription:loadSubscription,support:loadTickets,keys:loadKeys,transactions:loadTransactions,usage:loadUsage,settings:()=>typeof loadAccountSettings==='function'?loadAccountSettings():Promise.reject(new Error('Reload the page to load Account Settings.'))});
 initSubscriptionUI();
 initDepositUI();
 api('/api/auth/me').then(d=>{state.user=d.user;$('#userName').textContent=d.user.name;$('#userRole').textContent=d.user.business_name||'Business';$('#userInitial').textContent=(d.user.name||'U').slice(0,1).toUpperCase();$('#welcomeTitle').textContent=`Welcome, ${(d.user.name||'').split(' ')[0]}`;$('#baseUrl').textContent=`${location.origin}/v1`}).catch(e=>toast(e.message));
@@ -53,3 +54,6 @@ $('#refreshCards').addEventListener('click',()=>loadCards().then(()=>toast('Card
 
 $('#refreshCustomers').addEventListener('click',()=>loadCustomers().then(()=>toast('Customers refreshed')).catch(e=>toast(e.message)));$('#refreshWallet').addEventListener('click',()=>loadWallet().then(()=>toast('Wallet refreshed')).catch(e=>toast(e.message)));
 $('#addrForm').addEventListener('submit',generateManualDepositAddress);
+
+$('#ticketForm').addEventListener('submit',async e=>{e.preventDefault();const f=e.target;try{const d=await api('/api/tickets',{method:'POST',body:JSON.stringify({subject:f.subject.value,message:f.message.value})});f.reset();toast('Ticket #'+d.ticket.ticket_id+' created');await loadTickets();}catch(err){toast(err.message);}});
+$('#refreshTickets').addEventListener('click',()=>loadTickets().catch(e=>toast(e.message)));
