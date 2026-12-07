@@ -88,7 +88,8 @@ module.exports = function partnerRouter({ auditEvent, providerMode }) {
   const name = str(req.body.name, 60), amount = F.parseAmount(req.body.amount);
   if (!name || !CUS_RE.test(String(req.body.customer_id || '')) || !amount) return res.status(400).json({ error: 'name, customer_id and a positive amount (max 2 decimals) are required.' });
   const u = await loadCustomer(req, req.body.customer_id);
-  if (u.kyc_status !== 'approved' || !u.provider_customer_id) return res.status(403).json({ error: 'Cards can only be created for customers with approved KYC.' });
+  if (u.kyc_status !== 'approved') return res.status(403).json({ error: 'Cards can only be created for customers with approved KYC.' });
+  if (!u.provider_customer_id) return res.status(403).json({ error: 'KYC is approved, but the card provider has not returned a customer id for this person yet. An administrator can sync it from the Users tab.' });
   F.assertFinancialEnabled();
   const out = await F.runOperation({
    businessId: bid(req), opType: 'create', key, hash: F.hashOf({ t: 'create', name, customer: u.public_id, amount }), amount, hold: true, endUserId: u.id,
