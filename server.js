@@ -432,7 +432,26 @@ app.get('/api/auth/me', requireAuth, asyncRoute(async (req,res) => {
 const biz = [requireAuth, requireBusiness];
 Account.register(app,biz);
 const requireSubscription = asyncRoute(async(req,res,next)=>{await tenantDb(req,c=>S.requireActive(c,req.auth.businessId));next();});
-const requireActiveBusiness = asyncRoute(async(req,res,next)=>{const q=await tenantDb(req,c=>c.query('SELECT status FROM businesses WHERE id=$1',[req.auth.businessId]));if(!q.rowCount||q.rows[0].status!=='active')return res.status(403).json({error:'Your business must be approved before onboarding cardholders.'});await tenantDb(req,c=>S.requireActive(c,req.auth.businessId));next();});
+// Onboarding order: personal KYC -> active subscription -> business verification -> cardholders.
+// A business owner's own identity record (same email as the login) may be verified before the business exists.
+const ownIdentity = async req => (await tenantDb(req,c=>c.query('SELECT kyc_status FROM end_users WHERE business_id=$1 AND LOWER(email)=LOWER($2) ORDER BY created_at LIMIT 1',[req.auth.businessId,req.auth.email]))).rows[0]||null;
+const requirePersonalKyc = asyncRoute(async(req,res,next)=>{const id=await ownIdentity(req);if(!id||id.kyc_status!=='approved')return res.status(403).json({error:'Step 1: verify your personal identity (KYC) first. Open Account Settings > KYC Verification. You can apply for a business account once it is approved.'});next();});
+const requireActiveBusiness = asyncRoute(async(req,res,next)=>{
+ let email=null;
+ if(req.method==='POST'&&req.path==='/api/customers')email=String(req.body&&req.body.email||'').trim().toLowerCase();
+ else if(req.params&&req.params.id){const c=(await tenantDb(req,x=>x.query('SELECT email FROM end_users WHERE business_id=$1 AND public_id=$2',[req.auth.businessId,String(req.params.id)]))).rows[0];if(c)email=String(c.email).toLowerCase();}
+ if(email&&email===String(req.auth.email||'').toLowerCase())return next();
+ const q=await tenantDb(req,c=>c.query('SELECT status FROM businesses WHERE id=$1',[req.auth.businessId]));
+ if(!q.rowCount||q.rows[0].status!=='active'){
+  const id=await ownIdentity(req);
+  if(!id||id.kyc_status!=='approved')return res.status(403).json({error:'Step 1: verify your personal identity (KYC) first, then choose a subscription and apply for a business account.'});
+  const v=(await tenantDb(req,c=>c.query('SELECT status FROM business_verifications WHERE business_id=$1',[req.auth.businessId]))).rows[0];
+  if(!v)return res.status(403).json({error:'Your identity is verified. Next: choose a subscription and apply for your business account (API Keys > Business verification). You can add cardholders once it is approved.'});
+  if(v.status==='rejected')return res.status(403).json({error:'Your business application was rejected. Update it under API Keys > Business verification and resubmit.'});
+  return res.status(403).json({error:'Your business application is under review. You can add cardholders as soon as it is approved.'});
+ }
+ await tenantDb(req,c=>S.requireActive(c,req.auth.businessId));next();
+});
 app.get('/api/dashboard', biz, asyncRoute(async (req,res) => {
  const id = req.auth.businessId;
  const r = await tenantDb(req, async c => { const [b,keys,kyc,cards,tx,usage,sub] = await Promise.all([c.query('SELECT name,status FROM businesses WHERE id=$1',[id]),c.query('SELECT COUNT(*)::int AS total FROM api_keys WHERE business_id=$1 AND revoked_at IS NULL',[id]),c.query('SELECT COUNT(*)::int AS total,COUNT(*) FILTER (WHERE status ILIKE $2)::int AS approved FROM kyc_submissions WHERE business_id=$1',[id,'%approved%']),c.query('SELECT COUNT(*)::int AS total FROM cards WHERE business_id=$1',[id]),c.query('SELECT COUNT(*)::int AS total FROM transactions WHERE business_id=$1',[id]),c.query("SELECT COUNT(*)::int AS total FROM api_usage WHERE business_id=$1 AND created_at > NOW()-INTERVAL '30 days'",[id]),c.query('SELECT * FROM subscriptions WHERE business_id=$1',[id])]); return { b, keys, kyc, cards, tx, usage, sub }; });
@@ -602,14 +621,23 @@ function parseBusinessCertificate(upload){
  if(!mime||extensions[ext]!==mime)return {error:'The file contents do not match a supported PDF, JPG, JPEG, or PNG file.'};
  return {name,mime,size:data.length,data};
 }
-app.post('/api/business/verification', biz, requireSubscription, verificationSubmitLimiter, asyncRoute(async(req,res)=>{
+// Business website must be https on a real domain the business controls: no IPs, localhost, or shared project/platform hosts.
+const SHARED_HOST_SUFFIXES=['railway.app','vercel.app','netlify.app','github.io','gitlab.io','herokuapp.com','onrender.com','pages.dev','workers.dev','web.app','firebaseapp.com','glitch.me','replit.app','replit.dev','repl.co','surge.sh','fly.dev','ngrok.io','ngrok.app','ngrok-free.app','trycloudflare.com','loca.lt','azurewebsites.net','amplifyapp.com','vercel.dev','now.sh','blogspot.com','wixsite.com','weebly.com','webflow.io','framer.app','framer.website','bubbleapps.io','carrd.co','wordpress.com','000webhostapp.com','herokuapp.com','up.railway.app'];
+function isVerifiedDomainUrl(u){
+ if(u.protocol!=='https:'||u.username||u.password||u.port)return false;
+ const h=u.hostname.toLowerCase().replace(/\.$/,'');
+ if(!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(h)||/^\d+(\.\d+)+$/.test(h)||!/[a-z]{2,}$/.test(h.split('.').pop()))return false;
+ return !SHARED_HOST_SUFFIXES.some(x=>h===x||h.endsWith('.'+x));
+}
+app.post('/api/business/verification', biz, requirePersonalKyc, requireSubscription, verificationSubmitLimiter, asyncRoute(async(req,res)=>{
  const businessName=String(req.body.businessName||'').trim();
  const country=String(req.body.countryOfIncorporation||'').trim().toUpperCase();
  const websiteUrl=String(req.body.websiteUrl||'').trim();
  const founderFullName=String(req.body.founderFullName||'').trim();
  const founderEmail=String(req.body.founderEmail||'').trim().toLowerCase();
  let website=null;try{website=new URL(websiteUrl);}catch(_){}
- if(!businessName||businessName.length>160||!SUPPORTED_PHONE_COUNTRIES.has(country)||!website||!['http:','https:'].includes(website.protocol)||!website.hostname||website.username||website.password||websiteUrl.length>254||!founderFullName||founderFullName.length>160||!/^\S+@\S+\.\S+$/.test(founderEmail)||founderEmail.length>254)return res.status(400).json({error:'Check the required business verification fields.'});
+ if(!website||!isVerifiedDomainUrl(website))return res.status(400).json({error:'Enter your own verified domain starting with https:// (for example https://yourcompany.com). Project or platform URLs such as railway.app, vercel.app or github.io are not accepted.'});
+ if(!businessName||businessName.length>160||!SUPPORTED_PHONE_COUNTRIES.has(country)||!website||!isVerifiedDomainUrl(website)||website.username||website.password||websiteUrl.length>254||!founderFullName||founderFullName.length>160||!/^\S+@\S+\.\S+$/.test(founderEmail)||founderEmail.length>254)return res.status(400).json({error:'Check the required business verification fields.'});
  const certificate=parseBusinessCertificate(req.body.certificate);
  if(certificate.error)return res.status(400).json({error:certificate.error});
  const verification=await tenantDb(req,async c=>{
