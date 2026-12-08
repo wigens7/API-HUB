@@ -315,6 +315,7 @@ async function initDb() {
 
 // ---------- pages ----------
 const sendView = name => (_req, res) => res.sendFile(path.join(__dirname, 'views', name));
+app.get('/docs', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'docs.html')));
 app.get(['/', '/login'], pageSession, (req, res) => { res.set('Cache-Control', 'no-store'); if (req.auth && !(req.auth.role === 'business' && req.auth.businessStatus === 'suspended')) return res.redirect(302, homeFor(req.auth)); res.sendFile(path.join(__dirname, 'public', 'index.html')); });
 app.get('/admin', pageSession, guardPage('admin'), sendView('admin.html'));
 app.get('/admin/assets/:file', pageSession, guardPage('admin'), (req, res) => { const f = { 'admin.js': 'admin.js' }[req.params.file]; if (!f) return res.status(404).end(); res.sendFile(path.join(__dirname, 'views', f)); });

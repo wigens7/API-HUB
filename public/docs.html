@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Zytrelix API documentation</title>
+<meta name="description" content="Issue and manage virtual Visa cards for your customers with the Zytrelix API.">
+<style>
+:root{--ink:#152238;--muted:#5d6b82;--line:#e3e9f1;--bg:#f6f8fb;--navy:#091426;--blue:#2878e5;--blue2:#eaf2ff;--green:#16865d;--amber:#a96b12;--red:#bd3e4a}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;font:15px/1.65 Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--ink);background:var(--bg)}
+a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}
+header{background:var(--navy);color:#fff;padding:14px 28px;display:flex;align-items:center;gap:14px;position:sticky;top:0;z-index:5}
+header .logo{width:30px;height:30px;border-radius:8px;background:linear-gradient(135deg,#3b8bff,#1f5fc7);display:grid;place-items:center;font-weight:700}
+header b{letter-spacing:.14em;font-size:13px}header span{color:#8fa3c0;font-size:12px;letter-spacing:.1em}header .sp{flex:1}header a{color:#cfe0ff;font-size:13px}
+.wrap{display:grid;grid-template-columns:250px minmax(0,1fr);max-width:1180px;margin:0 auto;gap:36px;padding:28px}
+nav{position:sticky;top:84px;align-self:start;max-height:calc(100vh - 110px);overflow:auto;font-size:14px}
+nav h4{margin:18px 0 6px;font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}nav h4:first-child{margin-top:0}
+nav a{display:block;padding:5px 10px;border-radius:7px;color:var(--ink)}nav a:hover{background:var(--blue2);text-decoration:none}
+main{min-width:0}section{background:#fff;border:1px solid var(--line);border-radius:14px;padding:28px 30px;margin-bottom:22px;scroll-margin-top:84px}
+h1{font-size:32px;margin:0 0 8px;letter-spacing:-.02em}h2{font-size:22px;margin:0 0 6px;letter-spacing:-.01em}h3{font-size:16px;margin:26px 0 6px}
+p{margin:8px 0}.lead{font-size:17px;color:var(--muted)}.muted{color:var(--muted)}
+code{font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#f0f4fa;border-radius:5px;padding:1px 6px}
+pre{background:#0d1b30;color:#dbe7fb;border-radius:11px;padding:16px 18px;overflow:auto;margin:12px 0;font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}pre code{background:none;padding:0;color:inherit}
+.ep{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#f7f9fc;border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:14px 0 8px}
+.m{font-weight:700;font-size:12px;border-radius:6px;padding:3px 9px;color:#fff}.GET{background:#2f7d5b}.POST{background:var(--blue)}
+.ep code{background:none;font-size:14px;font-weight:600}.ep span{color:var(--muted);font-size:13px;margin-left:auto}.ep span.m{color:#fff;font-size:12px;margin-left:0}
+table{width:100%;border-collapse:collapse;margin:10px 0;font-size:14px}th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);background:#fafbfd}
+.note{border-left:3px solid var(--blue);background:var(--blue2);border-radius:0 9px 9px 0;padding:10px 14px;margin:14px 0;font-size:14px}.warn{border-color:var(--amber);background:#fff6e8}
+.steps{counter-reset:s;list-style:none;padding:0;margin:14px 0}.steps li{counter-increment:s;position:relative;padding:4px 0 12px 44px}.steps li:before{content:counter(s);position:absolute;left:0;top:2px;width:28px;height:28px;border-radius:50%;background:var(--blue2);color:var(--blue);font-weight:700;display:grid;place-items:center;font-size:13px}
+.pill{display:inline-block;font-size:12px;font-weight:600;border-radius:99px;padding:2px 10px;background:#eef2f8;color:var(--muted)}
+footer{text-align:center;color:var(--muted);font-size:13px;padding:10px 0 40px}
+@media(max-width:860px){.wrap{grid-template-columns:1fr;padding:16px}nav{position:static;max-height:none}section{padding:20px 18px}h1{font-size:26px}}
+</style></head><body>
+<header><div class="logo">Z</div><div><b>ZYTRELIX</b> <span>API DOCS</span></div><div class="sp"></div><a href="/dashboard">Dashboard</a><a href="/">Sign in</a></header>
+<div class="wrap">
+<nav aria-label="Documentation">
+<h4>Start</h4><a href="#overview">Overview</a><a href="#quickstart">Quick start</a><a href="#auth">Authentication</a><a href="#conventions">Requests and errors</a>
+<h4>Customers</h4><a href="#customers">Customers</a><a href="#kyc">Identity verification</a>
+<h4>Cards</h4><a href="#cards">Create and read cards</a><a href="#money">Fund and withdraw</a><a href="#status">Freeze and activate</a>
+<h4>Wallet</h4><a href="#wallet">Balance and deposits</a>
+<h4>Reference</h4><a href="#idempotency">Idempotency</a><a href="#statuses">Statuses</a><a href="#golive">Go-live checklist</a>
+</nav>
+<main>
+
+<section id="overview"><span class="pill">REST API &middot; JSON</span><h1>Issue virtual cards from your product</h1>
+<p class="lead">The Zytrelix API lets your business verify customers, issue virtual Visa cards to them, and fund or freeze those cards, all from your own app or backend.</p>
+<p>Base URL: <code>https://zytrelix.com/v1</code></p>
+<div class="note">Call the API from your server only. Your API key can spend your wallet balance, so never put it in browser or mobile code.</div></section>
+
+<section id="quickstart"><h2>Quick start</h2><p class="muted">Five calls take a new customer from signup to a funded card.</p>
+<ol class="steps">
+<li><b>Create an API key.</b> In the dashboard open API Keys. A key starting with <code>zy_test_</code> is a sandbox key and <code>zy_live_</code> is for production.</li>
+<li><b>Create a customer.</b> <code>POST /v1/customers</code> returns an id like <code>cus_...</code>.</li>
+<li><b>Verify the customer.</b> <code>POST /v1/customers/:id/kyc</code> with the identity details. Wait until the status is <code>approved</code>.</li>
+<li><b>Add funds to your wallet.</b> Deposit USDT from the dashboard Deposit page. Card balances come from your wallet.</li>
+<li><b>Create the card.</b> <code>POST /v1/cards</code> with the customer id, a name and a starting amount.</li>
+</ol>
+<pre><code>curl https://zytrelix.com/v1/status \
+  -H "X-API-Key: zy_test_your_secret_key"</code></pre></section>
+
+<section id="auth"><h2>Authentication</h2>
+<p>Send your key in the <code>X-API-Key</code> header on every request.</p>
+<pre><code>X-API-Key: zy_test_your_secret_key</code></pre>
+<table><tr><th>Key</th><th>Use</th></tr>
+<tr><td><code>zy_test_...</code></td><td>Sandbox. Use it while you build.</td></tr>
+<tr><td><code>zy_live_...</code></td><td>Production. Needs an approved business verification and an active subscription.</td></tr></table>
+<p>A key works only in the environment it was created for. You can revoke a key at any time from the dashboard.</p>
+<div class="ep"><span class="m GET">GET</span><code>/v1/status</code><span>Check the key and workspace</span></div>
+<pre><code>{ "ok": true, "businessId": "...", "environment": "sandbox" }</code></pre></section>
+
+<section id="conventions"><h2>Requests and errors</h2>
+<p>Send and receive JSON. Set <code>Content-Type: application/json</code> on requests with a body. Amounts are decimal strings in USD with at most two decimals, for example <code>"25.00"</code>.</p>
+<p>Failed requests return a JSON body with a human readable message:</p>
+<pre><code>{ "error": "Cards can only be created for customers with approved KYC." }</code></pre>
+<table><tr><th>Status</th><th>Meaning</th></tr>
+<tr><td><code>400</code></td><td>A field is missing or invalid. Validation errors can include a <code>missing</code> list.</td></tr>
+<tr><td><code>401</code></td><td>The API key is missing or invalid.</td></tr>
+<tr><td><code>403</code></td><td>Not allowed yet: inactive subscription, business not verified, or the customer is not verified.</td></tr>
+<tr><td><code>404</code></td><td>The customer or card does not exist in your business.</td></tr>
+<tr><td><code>409</code></td><td>Conflict: the email or <code>external_ref</code> already exists, KYC is already pending or approved, or the same Idempotency-Key is still being processed.</td></tr>
+<tr><td><code>422</code></td><td>The operation was rejected, for example a card operation that failed.</td></tr>
+<tr><td><code>429</code></td><td>Too many requests. Limit: 120 requests per minute per IP address. Wait and retry.</td></tr>
+<tr><td><code>502 / 503</code></td><td>The card network is unavailable or the result is still being verified. See idempotency.</td></tr></table></section>
+
+<section id="customers"><h2>Customers</h2>
+<p>A customer is a person you issue cards to. Each customer belongs to one email address and one business.</p>
+<div class="ep"><span class="m POST">POST</span><code>/v1/customers</code><span>Create a customer</span></div>
+<table><tr><th>Field</th><th>Type</th><th></th></tr>
+<tr><td><code>email</code></td><td>string</td><td>Required</td></tr><tr><td><code>first_name</code></td><td>string</td><td>Required</td></tr>
+<tr><td><code>last_name</code></td><td>string</td><td>Required</td></tr><tr><td><code>external_ref</code></td><td>string</td><td>Optional. Your own id for this person, up to 128 characters.</td></tr></table>
+<pre><code>curl -X POST https://zytrelix.com/v1/customers \
+  -H "X-API-Key: zy_test_your_secret_key" -H "Content-Type: application/json" \
+  -d '{"email":"jane@example.com","first_name":"Jane","last_name":"Doe","external_ref":"user_123"}'
+
+201 { "customer": { "id": "cus_4f41afb071321ee0c31094e6", "email": "jane@example.com",
+  "first_name": "Jane", "last_name": "Doe", "kyc_status": "not_submitted",
+  "provider_customer_id": null, "created_at": "2026-12-08T10:00:00.000Z" } }</code></pre>
+<div class="ep"><span class="m GET">GET</span><code>/v1/customers</code><span>List your customers (latest 200)</span></div>
+<div class="ep"><span class="m GET">GET</span><code>/v1/customers/:id</code><span>Get one customer</span></div></section>
+
+<section id="kyc"><h2>Identity verification</h2>
+<p>A customer must be verified before you can issue them a card. Submit their details once, then check the status.</p>
+<div class="ep"><span class="m POST">POST</span><code>/v1/customers/:id/kyc</code><span>Submit verification</span></div>
+<table><tr><th>Field</th><th>Description</th></tr>
+<tr><td><code>id_type</code></td><td><code>national_id</code>, <code>passport</code> or <code>drivers_license</code></td></tr>
+<tr><td><code>id_number</code></td><td>Number printed on the document</td></tr>
+<tr><td><code>id_front_image</code></td><td>Photo of the document, Base64 encoded. JPG or PNG, up to 6.5 MB decoded.</td></tr>
+<tr><td><code>date_of_birth</code></td><td><code>YYYY-MM-DD</code></td></tr>
+<tr><td><code>phone_number</code>, <code>dial_code</code></td><td>Phone number without the country code, and the code such as <code>+509</code></td></tr>
+<tr><td><code>line1</code>, <code>city</code>, <code>state</code>, <code>postal_code</code></td><td>Residential address</td></tr>
+<tr><td><code>country</code></td><td>Three-letter code, for example <code>HTI</code></td></tr>
+<tr><td><code>place_of_birth</code></td><td>City or country of birth</td></tr>
+<tr><td><code>occupation</code></td><td>Free text, for example <code>software engineer</code></td></tr>
+<tr><td><code>employment_status</code></td><td><code>employed</code>, <code>self_employed</code>, <code>unemployed</code>, <code>student</code>, <code>retired</code></td></tr>
+<tr><td><code>account_purpose</code></td><td><code>personal_use</code>, <code>business_expenses</code>, <code>online_purchases</code>, <code>travel</code>, <code>savings</code>, <code>other</code></td></tr>
+<tr><td><code>annual_salary</code>, <code>expected_monthly_volume</code></td><td>Numbers</td></tr></table>
+<div class="note">The document image is forwarded for verification. Send only what the customer agreed to share, and never log it.</div>
+<pre><code>201 { "customer": { "id": "cus_...", "kyc_status": "pending", ... },
+  "notice": "Identity document was forwarded for verification and is not stored by Zytrelix." }</code></pre>
+<div class="ep"><span class="m GET">GET</span><code>/v1/customers/:id/kyc</code><span>Check verification status</span></div>
+<pre><code>{ "customer_id": "cus_...", "kyc_status": "approved" }</code></pre>
+<p><code>kyc_status</code> is one of <code>not_submitted</code>, <code>pending</code>, <code>approved</code> or <code>rejected</code>. Poll this endpoint every few minutes. A rejected customer can submit again with corrected details.</p></section>
+
+<section id="cards"><h2>Create and read cards</h2>
+<div class="ep"><span class="m POST">POST</span><code>/v1/cards</code><span>Create a card (Idempotency-Key required)</span></div>
+<p>The customer must be <code>approved</code> and the card amount is taken from your wallet balance.</p>
+<table><tr><th>Field</th><th></th></tr><tr><td><code>customer_id</code></td><td>The <code>cus_...</code> id</td></tr><tr><td><code>name</code></td><td>Name on the card, up to 60 characters</td></tr><tr><td><code>amount</code></td><td>Starting balance in USD, for example <code>"10.00"</code></td></tr></table>
+<pre><code>curl -X POST https://zytrelix.com/v1/cards \
+  -H "X-API-Key: zy_test_your_secret_key" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: order-8841-card" \
+  -d '{"customer_id":"cus_4f41afb071321ee0c31094e6","name":"Jane Doe","amount":"10.00"}'
+
+201 { "operation_id": "4809ff8d-...", "type": "create", "status": "succeeded",
+  "amount": "10.00", "card_id": "48f53144-4aa5-4764-9506-46a164e2e9d0" }</code></pre>
+<div class="ep"><span class="m GET">GET</span><code>/v1/cards</code><span>List your cards</span></div>
+<div class="ep"><span class="m GET">GET</span><code>/v1/cards/:id</code><span>Card details, masked</span></div>
+<pre><code>{ "card": { "id": "48f53144-...", "customer_id": "cus_...", "cardholder_name": "Jane Doe",
+  "last_four": "4242", "brand": "visa", "status": "active", "balance": 10, "currency": "USD",
+  "expiry": "12/29", "created_at": "..." }, "stale": false }</code></pre>
+<p>If <code>stale</code> is <code>true</code> the card network did not answer and the values are the last ones we saved.</p>
+<div class="ep"><span class="m GET">GET</span><code>/v1/cards/:id/history</code><span>Card transactions</span></div>
+<div class="ep"><span class="m POST">POST</span><code>/v1/cards/:id/reveal</code><span>Full card number and CVV</span></div>
+<p>Reveal is off by default. Zytrelix enables it per business after review. Every reveal is recorded in the audit log. Never store the result.</p></section>
+
+<section id="money"><h2>Fund and withdraw</h2>
+<div class="ep"><span class="m POST">POST</span><code>/v1/cards/:id/fund</code><span>Move money from your wallet to the card</span></div>
+<div class="ep"><span class="m POST">POST</span><code>/v1/cards/:id/withdraw</code><span>Move money from the card back to your wallet</span></div>
+<p>Both need an <code>Idempotency-Key</code> header and a body like <code>{ "amount": "25.00" }</code>.</p>
+<pre><code>200 { "operation_id": "...", "type": "fund", "status": "succeeded", "amount": "25.00", "card_id": "..." }</code></pre></section>
+
+<section id="status"><h2>Freeze and activate</h2>
+<div class="ep"><span class="m POST">POST</span><code>/v1/cards/:id/freeze</code><span>Block all spending</span></div>
+<div class="ep"><span class="m POST">POST</span><code>/v1/cards/:id/activate</code><span>Allow spending again</span></div>
+<pre><code>200 { "card_id": "...", "status": "frozen" }</code></pre></section>
+
+<section id="wallet"><h2>Balance and deposits</h2>
+<p>Your wallet holds USD. You fill it with USDT deposits, and cards are funded from it.</p>
+<div class="ep"><span class="m GET">GET</span><code>/v1/wallet/balance</code><span>Current balance</span></div>
+<pre><code>{ "currency": "USD", "balance": "125.50" }</code></pre>
+<div class="ep"><span class="m GET">GET</span><code>/v1/wallet/ledger</code><span>Every credit and debit</span></div>
+<div class="ep"><span class="m GET">GET</span><code>/v1/wallet/deposits</code><span>Credited deposits and your requests</span></div>
+<div class="ep"><span class="m POST">POST</span><code>/v1/wallet/deposit-address</code><span>Get the USDT address</span></div>
+<div class="ep"><span class="m POST">POST</span><code>/v1/wallet/deposit-requests</code><span>Report a transfer you made</span></div>
+<p>Send USDT to the address, then submit the transaction id (TXID). We read the amount from the blockchain, and an administrator approves the deposit before your wallet is credited.</p>
+<pre><code>curl -X POST https://zytrelix.com/v1/wallet/deposit-requests \
+  -H "X-API-Key: zy_test_your_secret_key" -H "Content-Type: application/json" \
+  -d '{"intentId":"&lt;intentId from deposit-address&gt;","txid":"&lt;transaction id&gt;","ownsTransfer":true}'</code></pre>
+<div class="note warn">Send the transfer on-chain from your own wallet. Transfers between exchange accounts that never reach the blockchain have no TXID and cannot be verified.</div></section>
+
+<section id="idempotency"><h2>Idempotency</h2>
+<p>Card creation, funding and withdrawal move money, so they require an <code>Idempotency-Key</code> header of 8 to 128 characters (letters, digits, <code>. _ : -</code>). Use a new key for each action you want to do once, such as your order id.</p>
+<p>If a request times out, send it again with the <strong>same key</strong>. You get the original result back and the response carries <code>Idempotent-Replay: true</code>. You are never charged twice.</p>
+<p>A response with <code>outcome_unknown: true</code> means the result is still being verified. Do not retry with a new key. Check the card or the wallet ledger in a few minutes.</p></section>
+
+<section id="statuses"><h2>Statuses</h2>
+<table><tr><th>Object</th><th>Values</th></tr>
+<tr><td>Customer <code>kyc_status</code></td><td><code>not_submitted</code>, <code>pending</code>, <code>approved</code>, <code>rejected</code></td></tr>
+<tr><td>Card <code>status</code></td><td><code>active</code>, <code>frozen</code></td></tr>
+<tr><td>Operation <code>status</code></td><td><code>succeeded</code>, <code>failed</code>, <code>unknown</code> (still being verified)</td></tr></table></section>
+
+<section id="golive"><h2>Go-live checklist</h2>
+<ol class="steps">
+<li>Your business verification is approved and your subscription is active.</li>
+<li>You switched to a <code>zy_live_</code> key, kept only on your server.</li>
+<li>Every money request sends a unique <code>Idempotency-Key</code> and you handle <code>429</code> and <code>outcome_unknown</code>.</li>
+<li>Your wallet has enough balance for the cards you plan to issue.</li>
+</ol>
+<p class="muted">Need help? Open a ticket from <b>Need assistance?</b> in your dashboard.</p></section>
+<footer>&copy; Zytrelix &middot; Secure API infrastructure</footer>
+</main></div></body></html>
