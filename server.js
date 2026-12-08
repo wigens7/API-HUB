@@ -788,6 +788,30 @@ admin.get('/finance', asyncRoute(async (req,res) => {
  let providerBalance = null; try { providerBalance = (await P.mainBalance())?.balance ?? null; } catch { providerBalance = null; }
  res.json({ providerBalance, ledgerTotal: r.total, businesses: r.perBusiness, unresolvedOperations: r.unknownOps, productionEnabled: (process.env.ZIIROPAY_MODE||'sandbox')!=='production'||process.env.PROVIDER_PRODUCTION_ENABLED==='true' });
 }));
+admin.post('/finance/adjust-balance', asyncRoute(async (req,res) => {
+ const businessId=String(req.body.businessId||'');
+ if(!UUID_RE.test(businessId))return res.status(400).json({error:'Choose a business.'});
+ const raw=String(req.body.amount??'').trim();
+ if(!/^-?\d{1,9}(\.\d{1,2})?$/.test(raw)||Number(raw)===0)return res.status(400).json({error:'Enter a non-zero amount with at most 2 decimals. Use a minus sign to remove funds.'});
+ const note=String(req.body.note||'').trim();
+ if(note.length<10||note.length>300)return res.status(400).json({error:'Enter a reason of 10 to 300 characters. It is kept in the audit log.'});
+ const amount=Number(raw).toFixed(2);
+ const out=await adminDb(req,async c=>{
+  const b=await c.query('SELECT 1 FROM businesses WHERE id=$1',[businessId]);if(!b.rowCount)return {status:404,body:{error:'Business not found.'}};
+  await c.query('SELECT 1 FROM wallets WHERE business_id=$1 FOR UPDATE',[businessId]);
+  const before=Number((await c.query('SELECT COALESCE(SUM(amount),0)::text AS b FROM ledger_entries WHERE business_id=$1',[businessId])).rows[0].b);
+  const after=Math.round((before+Number(amount))*100)/100;
+  if(after<0)return {status:409,body:{error:`This would make the balance negative (current balance ${before.toFixed(2)}).`}};
+  await c.query("INSERT INTO ledger_entries(business_id,entry_type,amount,ref_type,ref_id) VALUES($1,'admin_adjustment',$2,'admin',$3)",[businessId,amount,crypto.randomUUID()]);
+  const em=(await c.query('SELECT email FROM businesses WHERE id=$1',[businessId])).rows[0];
+  return {status:200,body:{ok:true,before:before.toFixed(2),after:after.toFixed(2)},email:em&&em.email};
+ });
+ if(out.status===200){
+  await auditEvent(pool,{sub:req.auth.sub,businessId},'wallet.admin_adjustment',{amount,note,before:out.body.before,after:out.body.after},req.ip);
+  out.body.notified=out.email?await Mail.sendBalanceUpdate({email:out.email,amount,before:out.body.before,after:out.body.after,reason:note,ref:crypto.randomUUID()}):false;
+ }
+ res.status(out.status).json(out.body);
+}));
 admin.get('/deposits', asyncRoute(async(req,res)=>{const q=await adminDb(req,c=>c.query('SELECT d.id,d.business_id,COALESCE(b.name,$$No business yet$$) AS business_name,d.provider_trx,d.token,d.gross_amount,d.fee,d.credited_amount,d.created_at FROM deposits d JOIN businesses b ON b.id=d.business_id ORDER BY d.created_at DESC LIMIT 200'));res.json({deposits:q.rows});}));
 admin.get('/card-operations', asyncRoute(async(req,res)=>{const q=await adminDb(req,c=>c.query('SELECT o.id,o.business_id,COALESCE(b.name,$$No business yet$$) AS business_name,o.op_type,o.status,o.amount,o.card_id,o.error,o.created_at,o.updated_at FROM card_operations o JOIN businesses b ON b.id=o.business_id ORDER BY o.created_at DESC LIMIT 200'));res.json({operations:q.rows});}));
 admin.patch('/card-operations/:id', asyncRoute(async(req,res)=>{
