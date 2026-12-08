@@ -12,7 +12,7 @@ const isoCountries = require('i18n-iso-countries');
 const { pool, scoped, UUID_RE } = require('./lib/db');
 const { providerRequest, redactProvider, P, configured: providerConfigured, PROVIDER_MODE: providerModeFn } = require('./lib/provider');
 const F = require('./lib/finance');
-const { decryptDoc } = require('./lib/doc-crypto');
+const { decryptDoc, encryptDoc } = require('./lib/doc-crypto');
 const ManualDeposits = require('./lib/manual-deposits');
 const S = require('./lib/subscriptions');
 const Telegram = require('./lib/telegram');
@@ -117,6 +117,10 @@ CREATE TABLE IF NOT EXISTS api_keys (
  environment TEXT NOT NULL DEFAULT 'sandbox' CHECK (environment IN ('sandbox','production')),
  last_used_at TIMESTAMPTZ, revoked_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS secret_enc BYTEA;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS key_pin_hash TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS key_pin_failed INT NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS key_pin_locked_until TIMESTAMPTZ;
 CREATE TABLE IF NOT EXISTS kyc_submissions (
  id UUID PRIMARY KEY DEFAULT gen_random_uuid(), business_id UUID NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
  provider_customer_id TEXT, customer_email TEXT NOT NULL, customer_name TEXT NOT NULL,
@@ -201,7 +205,7 @@ CREATE POLICY admin_all ON ${t} FOR ALL TO zytrelix_admin USING (true) WITH CHEC
 -- tenant privileges
 GRANT SELECT ON businesses TO zytrelix_tenant;
 GRANT SELECT (id, business_id, name, email, role, created_at) ON users TO zytrelix_tenant;
-GRANT SELECT (id, business_id, label, key_prefix, environment, last_used_at, revoked_at, created_at), INSERT, UPDATE (revoked_at, last_used_at) ON api_keys TO zytrelix_tenant;
+GRANT SELECT (id, business_id, label, key_prefix, environment, last_used_at, revoked_at, created_at, secret_enc), INSERT, UPDATE (revoked_at, last_used_at) ON api_keys TO zytrelix_tenant;
 GRANT SELECT, INSERT, UPDATE (status, provider_customer_id, updated_at) ON kyc_submissions TO zytrelix_tenant;
 GRANT SELECT, INSERT, UPDATE (status) ON cards TO zytrelix_tenant;
 GRANT SELECT, INSERT ON transactions TO zytrelix_tenant;
@@ -465,11 +469,48 @@ app.get('/api/dashboard', biz, asyncRoute(async (req,res) => {
  const r = await tenantDb(req, async c => { const [b,keys,kyc,cards,tx,usage,sub] = await Promise.all([c.query('SELECT name,status FROM businesses WHERE id=$1',[id]),c.query('SELECT COUNT(*)::int AS total FROM api_keys WHERE business_id=$1 AND revoked_at IS NULL',[id]),c.query('SELECT COUNT(*)::int AS total,COUNT(*) FILTER (WHERE status ILIKE $2)::int AS approved FROM kyc_submissions WHERE business_id=$1',[id,'%approved%']),c.query('SELECT COUNT(*)::int AS total FROM cards WHERE business_id=$1',[id]),c.query('SELECT COUNT(*)::int AS total FROM transactions WHERE business_id=$1',[id]),c.query("SELECT COUNT(*)::int AS total FROM api_usage WHERE business_id=$1 AND created_at > NOW()-INTERVAL '30 days'",[id]),c.query('SELECT * FROM subscriptions WHERE business_id=$1',[id])]); return { b, keys, kyc, cards, tx, usage, sub }; });
  res.json({role:'business',business:r.b.rows[0],providerMode:PROVIDER_MODE,subscription:S.view(r.sub.rows[0]),stats:{keys:r.keys.rows[0].total,kyc:r.kyc.rows[0],cards:r.cards.rows[0].total,transactions:r.tx.rows[0].total,requests30d:r.usage.rows[0].total}});
 }));
-app.get('/api/keys', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query('SELECT id,label,key_prefix,environment,last_used_at,created_at,revoked_at FROM api_keys WHERE business_id=$1 ORDER BY created_at DESC',[req.auth.businessId]));res.json({keys:q.rows});}));
+app.get('/api/keys', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query('SELECT id,label,key_prefix,environment,last_used_at,created_at,revoked_at,(secret_enc IS NOT NULL) AS can_reveal FROM api_keys WHERE business_id=$1 ORDER BY created_at DESC',[req.auth.businessId]));const pin=await pool.query('SELECT key_pin_hash IS NOT NULL AS set FROM users WHERE id=$1',[req.auth.sub]);res.json({keys:q.rows,pinSet:!!(pin.rows[0]&&pin.rows[0].set)});}));
 app.post('/api/keys', biz, requireSubscription, asyncRoute(async(req,res)=>{const label=String(req.body.label||'').trim().slice(0,80);const requestedEnvironment=req.body.environment||PROVIDER_MODE;const environment=requestedEnvironment==='production'?'production':'sandbox';if(!label)return res.status(400).json({error:'API key name is required.'});
  const raw=`zy_${environment==='sandbox'?'test':'live'}_${crypto.randomBytes(24).toString('hex')}`;
- const out=await tenantDb(req,async c=>{const b=await c.query('SELECT status FROM businesses WHERE id=$1',[req.auth.businessId]);if(!b.rowCount||b.rows[0].status!=='active')return {error:'Your business must be approved before creating API keys.'};if(environment==='production'){const v=await c.query('SELECT status FROM business_verifications WHERE business_id=$1',[req.auth.businessId]);if(!v.rowCount||v.rows[0].status!=='approved')return {error:'Business verification is required before creating production API keys.'};}if(environment!==PROVIDER_MODE)return {error:`${environment} API keys are unavailable while provider mode is ${PROVIDER_MODE}.`};const q=await c.query('INSERT INTO api_keys(business_id,label,key_prefix,key_hash,environment) VALUES($1,$2,$3,$4,$5) RETURNING id,label,key_prefix,environment,created_at',[req.auth.businessId,label,raw.slice(0,15),hashKey(raw),environment]);await auditEvent(c,req.auth,'api_key.created',{keyId:q.rows[0].id,environment},req.ip);return {key:q.rows[0]};});
- if(out.error)return res.status(403).json({error:out.error});res.status(201).json({key:out.key,secret:raw,warning:'Copy this key now. It will not be shown again.'});}));
+ const out=await tenantDb(req,async c=>{const b=await c.query('SELECT status FROM businesses WHERE id=$1',[req.auth.businessId]);if(!b.rowCount||b.rows[0].status!=='active')return {error:'Your business must be approved before creating API keys.'};if(environment==='production'){const v=await c.query('SELECT status FROM business_verifications WHERE business_id=$1',[req.auth.businessId]);if(!v.rowCount||v.rows[0].status!=='approved')return {error:'Business verification is required before creating production API keys.'};}if(environment!==PROVIDER_MODE)return {error:`${environment} API keys are unavailable while provider mode is ${PROVIDER_MODE}.`};const q=await c.query('INSERT INTO api_keys(business_id,label,key_prefix,key_hash,environment,secret_enc) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,label,key_prefix,environment,created_at',[req.auth.businessId,label,raw.slice(0,15),hashKey(raw),environment,encryptDoc(Buffer.from(raw))]);await auditEvent(c,req.auth,'api_key.created',{keyId:q.rows[0].id,environment},req.ip);return {key:q.rows[0]};});
+ if(out.error)return res.status(403).json({error:out.error});res.status(201).json({key:out.key,secret:raw,warning:'Keep this key on your server. You can show it again later with your PIN.'});}));
+const PIN_MAX_FAILS=5,PIN_LOCK_MINUTES=15;
+async function pinFailed(userId,previous){const f=(previous||0)+1,lock=f>=PIN_MAX_FAILS;await pool.query('UPDATE users SET key_pin_failed=$2,key_pin_locked_until=CASE WHEN $3::boolean THEN NOW()+make_interval(mins=>$4::int) ELSE NULL END WHERE id=$1',[userId,lock?0:f,lock,PIN_LOCK_MINUTES]);return f;}
+const pinLimiter=rateLimit({windowMs:15*60_000,limit:30,standardHeaders:true,legacyHeaders:false,message:{error:'Too many PIN attempts. Try again later.'}});
+const WEAK_PINS=new Set(['123456','654321','000000','111111','222222','333333','444444','555555','666666','777777','888888','999999','121212','112233','123123','012345','234567','345678','456789']);
+// Set or change the 6-digit PIN that protects viewing API keys. First time needs the account password; later changes need the current PIN.
+app.post('/api/keys/pin', biz, pinLimiter, asyncRoute(async(req,res)=>{
+ const pin=String(req.body.pin||'');
+ if(!/^\d{6}$/.test(pin))return res.status(400).json({error:'The PIN must be exactly 6 digits.'});
+ if(WEAK_PINS.has(pin))return res.status(400).json({error:'Choose a PIN that is harder to guess.'});
+ const u=(await pool.query('SELECT password_hash,key_pin_hash,key_pin_failed,key_pin_locked_until FROM users WHERE id=$1',[req.auth.sub])).rows[0];
+ if(!u)return res.status(401).json({error:'Sign in again.'});
+ if(u.key_pin_locked_until&&new Date(u.key_pin_locked_until)>new Date())return res.status(429).json({error:'Too many wrong PINs. Try again in a few minutes.'});
+ if(u.key_pin_hash){
+  const ok=await bcrypt.compare(String(req.body.currentPin||''),u.key_pin_hash);
+  if(!ok){await pinFailed(req.auth.sub,u.key_pin_failed);return res.status(403).json({error:'Your current PIN is not correct.'});}
+ }else if(!await bcrypt.compare(String(req.body.password||''),u.password_hash))return res.status(403).json({error:'Your account password is not correct.'});
+ await pool.query('UPDATE users SET key_pin_hash=$2,key_pin_failed=0,key_pin_locked_until=NULL WHERE id=$1',[req.auth.sub,await bcrypt.hash(pin,12)]);
+ await auditEvent(pool,req.auth,u.key_pin_hash?'api_key.pin_changed':'api_key.pin_set',{},req.ip);
+ res.json({ok:true});
+}));
+app.post('/api/keys/:id/reveal', biz, pinLimiter, asyncRoute(async(req,res)=>{
+ if(!UUID_RE.test(req.params.id))return res.status(404).json({error:'Active API key not found.'});
+ const u=(await pool.query('SELECT key_pin_hash,key_pin_failed,key_pin_locked_until FROM users WHERE id=$1',[req.auth.sub])).rows[0];
+ if(!u||!u.key_pin_hash)return res.status(409).json({error:'Set your 6-digit PIN first.',needsPin:true});
+ if(u.key_pin_locked_until&&new Date(u.key_pin_locked_until)>new Date())return res.status(429).json({error:'Too many wrong PINs. Try again in a few minutes.'});
+ if(!await bcrypt.compare(String(req.body.pin||''),u.key_pin_hash)){
+  const f=await pinFailed(req.auth.sub,u.key_pin_failed);
+  await auditEvent(pool,req.auth,'api_key.reveal_failed',{keyId:req.params.id},req.ip);
+  return res.status(403).json({error:f>=PIN_MAX_FAILS?'Too many wrong PINs. Try again in 15 minutes.':`Wrong PIN. ${PIN_MAX_FAILS-f} attempt${PIN_MAX_FAILS-f===1?'':'s'} left.`});
+ }
+ await pool.query('UPDATE users SET key_pin_failed=0,key_pin_locked_until=NULL WHERE id=$1',[req.auth.sub]);
+ const row=await tenantDb(req,async c=>{const r=await c.query('SELECT secret_enc FROM api_keys WHERE id=$1 AND business_id=$2 AND revoked_at IS NULL',[req.params.id,req.auth.businessId]);if(r.rowCount)await auditEvent(c,req.auth,'api_key.revealed',{keyId:req.params.id},req.ip);return r.rows[0];});
+ if(!row)return res.status(404).json({error:'Active API key not found.'});
+ if(!row.secret_enc)return res.status(409).json({error:'This key was created before viewing was available. Create a new key to use this feature.'});
+ let secret;try{secret=decryptDoc(row.secret_enc).toString();}catch{return res.status(500).json({error:'The stored key could not be decrypted. Check KYC_DOCUMENT_KEY.'});}
+ res.set('Cache-Control','no-store');res.json({secret});
+}));
 app.delete('/api/keys/:id', biz, asyncRoute(async(req,res)=>{if(!UUID_RE.test(req.params.id))return res.status(404).json({error:'Active API key not found.'});const q=await tenantDb(req,async c=>{const r=await c.query('UPDATE api_keys SET revoked_at=NOW() WHERE id=$1 AND business_id=$2 AND revoked_at IS NULL RETURNING id',[req.params.id,req.auth.businessId]);if(r.rowCount)await auditEvent(c,req.auth,'api_key.revoked',{keyId:req.params.id},req.ip);return r;});if(!q.rowCount)return res.status(404).json({error:'Active API key not found.'});res.json({ok:true});}));
 app.get('/api/kyc', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query(`SELECT k.id,k.customer_email,k.customer_name,k.country,k.status,k.provider_customer_id,k.provider_reference,e.public_id AS customer_id,k.created_at,k.updated_at FROM kyc_submissions k LEFT JOIN end_users e ON e.id=k.end_user_id WHERE k.business_id=$1 ORDER BY k.created_at DESC LIMIT 100`,[req.auth.businessId]));res.json({submissions:q.rows});}));
 // Ticket ID = HHmmss + YYYY + DD + MM of creation (Haiti time), e.g. 01:20:43 on 07 Dec 2026 -> 01204320260712
