@@ -320,7 +320,11 @@ async function initDb() {
 // ---------- pages ----------
 const sendView = name => (_req, res) => res.sendFile(path.join(__dirname, 'views', name));
 app.get('/docs', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'docs.html')));
-app.get(['/', '/login'], pageSession, (req, res) => { res.set('Cache-Control', 'no-store'); if (req.auth && !(req.auth.role === 'business' && req.auth.businessStatus === 'suspended')) return res.redirect(302, homeFor(req.auth)); res.sendFile(path.join(__dirname, 'public', 'index.html')); });
+app.get(['/', '/login'], pageSession, (req, res) => { res.set('Cache-Control', 'no-store'); if (req.auth && !(req.auth.role === 'business' && req.auth.businessStatus === 'suspended')) return res.redirect(302, homeFor(req.auth)); res.sendFile(path.join(__dirname, 'public', req.path === '/' ? 'home.html' : 'index.html')); });
+// SEO: crawlers get the public pages only. Dashboard, admin and the APIs stay out of the index.
+const SITE_URL = (process.env.SITE_URL || 'https://zytrelix.com').replace(/\/+$/, '');
+app.get('/robots.txt', (_req, res) => res.type('text/plain').send(`User-agent: *\nAllow: /\nDisallow: /dashboard\nDisallow: /admin\nDisallow: /api/\nDisallow: /v1/\n\nSitemap: ${SITE_URL}/sitemap.xml\n`));
+app.get('/sitemap.xml', (_req, res) => { const day = new Date().toISOString().slice(0, 10); res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${[['/', '1.0'], ['/docs', '0.8']].map(([p, pr]) => `  <url><loc>${SITE_URL}${p}</loc><lastmod>${day}</lastmod><priority>${pr}</priority></url>`).join('\n')}\n</urlset>\n`); });
 app.get('/admin', pageSession, guardPage('admin'), sendView('admin.html'));
 app.get('/admin/assets/:file', pageSession, guardPage('admin'), (req, res) => { const f = { 'admin.js': 'admin.js' }[req.params.file]; if (!f) return res.status(404).end(); res.sendFile(path.join(__dirname, 'views', f)); });
 app.get('/dashboard', pageSession, guardPage('business'), sendView('dashboard.html'));
