@@ -51,3 +51,5 @@ input,select,textarea{border-radius:10px}input:focus,select:focus,textarea:focus
 .nav-item{padding:5px 10px}.nav-item span{width:24px;height:24px}
 .sidebar .brand{margin-bottom:6px}.sidebar-bottom{padding-top:8px}.provider-status{padding:8px 10px}
 @media(max-height:860px){.nav-section-title{padding:6px 12px 2px}.nav-item{padding:4px 10px}}
+
+.zdlg-rows{margin:14px 0 4px;border:1px solid #e3e8f2;border-radius:12px;overflow:hidden}.zdlg-rows div{display:flex;justify-content:space-between;gap:16px;padding:10px 14px;border-bottom:1px solid #eef1f7;font-size:14px}.zdlg-rows div:last-child{border-bottom:0}.zdlg-rows dt{color:#5b6b86}.zdlg-rows dd{margin:0;font-weight:600;color:#0f1d3a}.zdlg-rows .total{background:#f4f7ff}.zdlg-rows .total dd{color:#1f4fe0}
