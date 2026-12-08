@@ -83,6 +83,7 @@ module.exports = function partnerRouter({ auditEvent, providerMode }) {
  }));
 
  // ----- cards -----
+ r.get('/cards/funding-fee', (req, res) => res.json(F.fundingFee(F.parseAmount(req.query.amount) || 0)));
  r.get('/cards/pricing', (_req, res) => res.json(F.cardPricing()));
  r.post('/cards', asyncRoute(async (req, res) => {
   const key = F.idempotencyKey(req);
@@ -149,8 +150,10 @@ module.exports = function partnerRouter({ auditEvent, providerMode }) {
   if (!amount) return res.status(400).json({ error: 'A positive amount (max 2 decimals) is required.' });
   const card = await loadCard(req, req.params.id);
   F.assertFinancialEnabled();
+  // Dashboard funding charges a fee on top; the wallet is debited amount + fee, the card receives the amount.
+  const debit = req.partner.environment === 'dashboard' && type === 'fund' ? F.parseAmount(F.fundingFee(amount).total) : amount;
   const out = await F.runOperation({
-   businessId: bid(req), opType: type, key, hash: F.hashOf({ t: type, card: card.id, amount }), amount, hold: type === 'fund', endUserId: card.end_user_id, cardId: card.id,
+   businessId: bid(req), opType: type, key, hash: F.hashOf({ t: type, card: card.id, amount }), amount: debit, hold: type === 'fund', endUserId: card.end_user_id, cardId: card.id,
    call: () => P.fundWithdraw(card.provider_card_id, amount, type),
    interpret: result => ({ reference: String(result?.data?.reference || result?.reference || '').slice(0, 120) || null }),
   });
