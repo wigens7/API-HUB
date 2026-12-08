@@ -782,7 +782,7 @@ admin.get('/audit', asyncRoute(async(req,res)=>{const q=await adminDb(req,c=>c.q
 admin.get('/finance', asyncRoute(async (req,res) => {
  const r = await adminDb(req, async c => ({
   total: (await c.query('SELECT COALESCE(SUM(amount),0)::text AS t FROM ledger_entries')).rows[0].t,
-  perBusiness: (await c.query(`SELECT b.id AS business_id,COALESCE(b.name,'No business yet') AS business_name,COALESCE(SUM(l.amount),0)::text AS balance FROM businesses b LEFT JOIN ledger_entries l ON l.business_id=b.id GROUP BY b.id,b.name ORDER BY b.name LIMIT 200`)).rows,
+  perBusiness: (await c.query(`SELECT b.id AS business_id,COALESCE(b.name,'No business yet') AS business_name,b.email AS user_email,COALESCE(SUM(l.amount),0)::text AS balance FROM businesses b LEFT JOIN ledger_entries l ON l.business_id=b.id GROUP BY b.id,b.name,b.email ORDER BY b.email LIMIT 200`)).rows,
   unknownOps: (await c.query("SELECT COUNT(*)::int AS n FROM card_operations WHERE status IN ('unknown','pending')")).rows[0].n,
  }));
  let providerBalance = null; try { providerBalance = (await P.mainBalance())?.balance ?? null; } catch { providerBalance = null; }
@@ -790,14 +790,14 @@ admin.get('/finance', asyncRoute(async (req,res) => {
 }));
 admin.post('/finance/adjust-balance', asyncRoute(async (req,res) => {
  const businessId=String(req.body.businessId||'');
- if(!UUID_RE.test(businessId))return res.status(400).json({error:'Choose a business.'});
+ if(!UUID_RE.test(businessId))return res.status(400).json({error:'Choose a user.'});
  const raw=String(req.body.amount??'').trim();
  if(!/^-?\d{1,9}(\.\d{1,2})?$/.test(raw)||Number(raw)===0)return res.status(400).json({error:'Enter a non-zero amount with at most 2 decimals. Use a minus sign to remove funds.'});
  const note=String(req.body.note||'').trim();
  if(note.length<10||note.length>300)return res.status(400).json({error:'Enter a reason of 10 to 300 characters. It is kept in the audit log.'});
  const amount=Number(raw).toFixed(2);
  const out=await adminDb(req,async c=>{
-  const b=await c.query('SELECT 1 FROM businesses WHERE id=$1',[businessId]);if(!b.rowCount)return {status:404,body:{error:'Business not found.'}};
+  const b=await c.query('SELECT 1 FROM businesses WHERE id=$1',[businessId]);if(!b.rowCount)return {status:404,body:{error:'User not found.'}};
   await c.query('SELECT 1 FROM wallets WHERE business_id=$1 FOR UPDATE',[businessId]);
   const before=Number((await c.query('SELECT COALESCE(SUM(amount),0)::text AS b FROM ledger_entries WHERE business_id=$1',[businessId])).rows[0].b);
   const after=Math.round((before+Number(amount))*100)/100;
