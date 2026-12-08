@@ -127,3 +127,4 @@
 @media(max-width:480px){.zdlg{padding:20px}.zdlg-actions .btn{flex:1}}
 @keyframes zdlg-fade{from{opacity:0}to{opacity:1}}@keyframes zdlg-pop{from{opacity:0;transform:translateY(8px) scale(.98)}to{opacity:1;transform:none}}
 #newSecret{display:block;word-break:break-all;overflow-wrap:anywhere;white-space:normal;line-height:1.5}
+.zdlg [hidden]{display:none!important}
