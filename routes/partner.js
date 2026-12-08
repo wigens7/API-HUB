@@ -128,7 +128,7 @@ module.exports = function partnerRouter({ auditEvent, providerMode }) {
  r.post('/cards/:id/reveal', asyncRoute(async (req, res) => {
   const card = await loadCard(req, req.params.id);
   const b = await pdb(req, c => c.query('SELECT card_data_reveal FROM businesses WHERE id=$1', [bid(req)]));
-  if (!b.rows[0]?.card_data_reveal) return res.status(403).json({ error: 'Full card data is not enabled for this business.' });
+  if (!b.rows[0]?.card_data_reveal) return res.status(403).json({ error: 'Full card data is not enabled for your account. Contact support and an administrator can enable it.' });
   const d = (await P.cardDetail(card.provider_card_id))?.response?.card_detail || {};
   await auditEvent(pool, { businessId: bid(req) }, 'card.reveal', { card: card.id }, req.ip).catch(() => {});
   res.set('Cache-Control', 'no-store, private').json({ card_number: d.card_number || null, cvv: d.cvv || null, expiry: d.expiry || null });
