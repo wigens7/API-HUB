@@ -629,6 +629,7 @@ const walletRouter = express.Router(); registerWallet(walletRouter, req => req.a
 app.use('/api/wallet', biz, walletRouter);
 app.get('/api/deposit-overview', biz, asyncRoute(async(req,res)=>{res.set('Cache-Control','no-store').json(await depositOverview(req.auth.businessId));}));
 const dashboardPartner=partnerRouter({ auditEvent, providerMode: providerModeFn });
+app.get('/api/cards/pricing', biz, (_req,res)=>res.json(F.cardPricing()));
 app.post('/api/cards', biz, requireActiveBusiness, (req,res,next)=>{req.partner={businessId:req.auth.businessId,environment:'dashboard'};req.url='/cards';dashboardPartner(req,res,next);});
 app.get('/api/cards', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query('SELECT c.id,e.public_id AS customer_id,c.cardholder_name,c.last_four,c.brand,c.status,c.provider_balance AS balance,c.currency,c.created_at FROM cards c LEFT JOIN end_users e ON e.id=c.end_user_id WHERE c.business_id=$1 ORDER BY c.created_at DESC LIMIT 100',[req.auth.businessId]));res.json({cards:q.rows});}));
 app.get('/api/transactions', biz, asyncRoute(async(req,res)=>{const q=await tenantDb(req,c=>c.query('SELECT * FROM ('+ACTIVITY_SQL+') a ORDER BY created_at DESC,id DESC LIMIT 100',[req.auth.businessId]));res.json({transactions:q.rows});}));

@@ -83,16 +83,23 @@ module.exports = function partnerRouter({ auditEvent, providerMode }) {
  }));
 
  // ----- cards -----
+ r.get('/cards/pricing', (_req, res) => res.json(F.cardPricing()));
  r.post('/cards', asyncRoute(async (req, res) => {
   const key = F.idempotencyKey(req);
-  const name = str(req.body.name, 60), amount = F.parseAmount(req.body.amount);
-  if (!name || !CUS_RE.test(String(req.body.customer_id || '')) || !amount) return res.status(400).json({ error: 'name, customer_id and a positive amount (max 2 decimals) are required.' });
+  const dash = req.partner.environment === 'dashboard';
+  if (!CUS_RE.test(String(req.body.customer_id || ''))) return res.status(400).json({ error: 'customer_id is required.' });
   const u = await loadCustomer(req, req.body.customer_id);
+  // Dashboard: name comes from the selected cardholder and the price is fixed. The API keeps name and amount from the caller.
+  const pricing = F.cardPricing();
+  const name = dash ? str(`${u.first_name || ''} ${u.last_name || ''}`.trim() || u.email, 60) : str(req.body.name, 60);
+  const amount = dash ? F.parseAmount(pricing.funding) : F.parseAmount(req.body.amount);
+  const debit = dash ? F.parseAmount(pricing.total) : amount;
+  if (!name || !amount) return res.status(400).json({ error: 'name, customer_id and a positive amount (max 2 decimals) are required.' });
   if (u.kyc_status !== 'approved') return res.status(403).json({ error: 'Cards can only be created for customers with approved KYC.' });
   if (!u.provider_customer_id) return res.status(403).json({ error: 'KYC is approved, but the card provider has not returned a customer id for this person yet. An administrator can sync it from the Users tab.' });
   F.assertFinancialEnabled();
   const out = await F.runOperation({
-   businessId: bid(req), opType: 'create', key, hash: F.hashOf({ t: 'create', name, customer: u.public_id, amount }), amount, hold: true, endUserId: u.id,
+   businessId: bid(req), opType: 'create', key, hash: F.hashOf({ t: 'create', name, customer: u.public_id, amount }), amount: debit, hold: true, endUserId: u.id,
    call: () => P.createCard({ name, customer_id: u.provider_customer_id, amount }),
    interpret: result => {
     const pid = F.extractCardId(result); if (!pid) return null;
