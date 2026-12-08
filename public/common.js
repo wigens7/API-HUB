@@ -22,3 +22,24 @@ function chatThreadHTML(msgs,me,labels){let day='',out='';for(const m of msgs){c
 function chatComposerHTML(){return '<form class="chat-composer"><textarea name="message" rows="1" maxlength="'+CHAT_MAX+'" placeholder="Type a message" required></textarea><span class="count">0/'+CHAT_MAX+'</span><button type="submit" aria-label="Send">➤</button></form>';}
 function wireComposer(root,onSend){const f=root.querySelector('.chat-composer');if(!f)return;const ta=f.message,cnt=f.querySelector('.count');ta.addEventListener('input',()=>{ta.style.height='auto';ta.style.height=Math.min(ta.scrollHeight,120)+'px';cnt.textContent=ta.value.length+'/'+CHAT_MAX;});ta.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();f.requestSubmit();}});f.addEventListener('submit',async e=>{e.preventDefault();const v=ta.value.trim();if(!v)return;f.querySelector('button').disabled=true;try{await onSend(v);}catch(err){toast(err.message);}finally{const b=f.querySelector('button');if(b)b.disabled=false;}});}
 function scrollChat(root){const t=root.querySelector('.chat-thread');if(t)t.scrollTop=t.scrollHeight;}
+
+// In-page dialogs replace the browser's native alert/confirm/prompt boxes.
+// dialog({title,message,fields:[{name,label,value,placeholder,hint,multiline,required}],confirmText,cancelText,danger}) resolves to an object of values, or null when cancelled.
+function dialog(o){
+ return new Promise(resolve=>{
+  const prev=document.activeElement;
+  const wrap=document.createElement('div');wrap.className='zdlg-backdrop';
+  const fields=(o.fields||[]).map((f,i)=>`<label class="zdlg-field"><span>${esc(f.label||'')}</span>${f.multiline?`<textarea name="${esc(f.name)}" rows="3" placeholder="${esc(f.placeholder||'')}" ${f.required?'required':''}>${esc(f.value||'')}</textarea>`:`<input name="${esc(f.name)}" type="text" autocomplete="off" placeholder="${esc(f.placeholder||'')}" value="${esc(f.value||'')}" ${f.required?'required':''}>`}${f.hint?`<small>${esc(f.hint)}</small>`:''}</label>`).join('');
+  wrap.innerHTML=`<form class="zdlg" role="dialog" aria-modal="true" aria-label="${esc(o.title||'')}"><h3>${esc(o.title||'')}</h3>${o.message?`<p>${esc(o.message)}</p>`:''}${fields}<div class="zdlg-actions"><button type="button" class="btn secondary" data-x="cancel">${esc(o.cancelText||'Cancel')}</button><button type="submit" class="btn ${o.danger?'danger':'primary'}">${esc(o.confirmText||'Confirm')}</button></div></form>`;
+  const form=wrap.firstElementChild;
+  const close=v=>{document.removeEventListener('keydown',onKey,true);wrap.remove();if(prev&&prev.focus)prev.focus();resolve(v)};
+  const onKey=e=>{if(e.key==='Escape'){e.preventDefault();close(null)}};
+  document.addEventListener('keydown',onKey,true);
+  wrap.addEventListener('mousedown',e=>{if(e.target===wrap)close(null)});
+  form.querySelector('[data-x="cancel"]').addEventListener('click',()=>close(null));
+  form.addEventListener('submit',e=>{e.preventDefault();const v={};for(const f of o.fields||[])v[f.name]=String(form.elements[f.name].value||'').trim();close(v)});
+  document.body.appendChild(wrap);
+  const first=form.querySelector('input,textarea')||form.querySelector('button[type="submit"]');first.focus();if(first.select)first.select();
+ });
+}
+const confirmBox=(title,message,confirmText,danger)=>dialog({title,message,confirmText:confirmText||'Confirm',danger}).then(v=>!!v);

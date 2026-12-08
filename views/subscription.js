@@ -22,7 +22,7 @@ async function chooseSubscription(planId){
  if(subscriptionBusy||!subscriptionData)return;
  const plan=subscriptionData.plans.find(p=>p.id===planId);if(!plan)return;
  const autoRenew=$('#subscriptionAutoRenew').checked,price='$'+(plan.priceCents/100).toFixed(2);
- if(!confirm('Activate '+plan.name+' for '+price+' USD per month? '+(plan.priceCents?'This deducts '+price+' from your USD wallet now. ':'No wallet deduction is required. ')+(autoRenew?'You authorize monthly renewal deductions.':'Auto-renew is OFF; access expires after one month unless renewed.')))return;
+ if(!await confirmBox('Confirm subscription','Activate '+plan.name+' for '+price+' USD per month? '+(plan.priceCents?'This deducts '+price+' from your USD wallet now. ':'No wallet deduction is required. ')+(autoRenew?'You authorize monthly renewal deductions.':'Auto-renew is OFF; access expires after one month unless renewed.'),'Activate'))return;
  subscriptionBusy=true;const buttons=$$('[data-subscribe-plan]');buttons.forEach(b=>b.disabled=true);$('#subscriptionFeedback').classList.add('hidden');
  const key=subscriptionCheckoutKeys[planId]||(subscriptionCheckoutKeys[planId]=crypto.randomUUID());
  try{
@@ -54,7 +54,7 @@ function initSubscriptionUI(){
  $('#subscriptionRenewalToggle').addEventListener('click',async()=>{
   if(subscriptionBusy||!subscriptionData?.subscription?.active)return;
   const enabled=!subscriptionData.subscription.autoRenew;
-  if(!confirm(enabled?'Enable monthly USD wallet deductions for this plan?':'Stop monthly renewal? Your plan stays active until its period ends.'))return;
+  if(!await confirmBox(enabled?'Enable auto-renew?':'Stop monthly renewal?',enabled?'Monthly deductions will be taken from your USD wallet for this plan.':'Your plan stays active until its period ends.',enabled?'Enable':'Stop renewal',!enabled))return;
   subscriptionBusy=true;
   try{await api('/api/subscription/renewal',{method:'PATCH',body:JSON.stringify({enabled})});await loadSubscriptionPlans();toast(enabled?'Monthly renewal enabled.':'Monthly renewal turned off.');}
   catch(error){toast(error.message);}finally{subscriptionBusy=false;}
