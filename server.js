@@ -803,9 +803,13 @@ admin.post('/finance/adjust-balance', asyncRoute(async (req,res) => {
   const after=Math.round((before+Number(amount))*100)/100;
   if(after<0)return {status:409,body:{error:`This would make the balance negative (current balance ${before.toFixed(2)}).`}};
   await c.query("INSERT INTO ledger_entries(business_id,entry_type,amount,ref_type,ref_id) VALUES($1,'admin_adjustment',$2,'admin',$3)",[businessId,amount,crypto.randomUUID()]);
-  return {status:200,body:{ok:true,before:before.toFixed(2),after:after.toFixed(2)}};
+  const em=(await c.query('SELECT email FROM businesses WHERE id=$1',[businessId])).rows[0];
+  return {status:200,body:{ok:true,before:before.toFixed(2),after:after.toFixed(2)},email:em&&em.email};
  });
- if(out.status===200)await auditEvent(pool,{sub:req.auth.sub,businessId},'wallet.admin_adjustment',{amount,note,before:out.body.before,after:out.body.after},req.ip);
+ if(out.status===200){
+  await auditEvent(pool,{sub:req.auth.sub,businessId},'wallet.admin_adjustment',{amount,note,before:out.body.before,after:out.body.after},req.ip);
+  out.body.notified=out.email?await Mail.sendBalanceUpdate({email:out.email,amount,before:out.body.before,after:out.body.after,reason:note,ref:crypto.randomUUID()}):false;
+ }
  res.status(out.status).json(out.body);
 }));
 admin.get('/deposits', asyncRoute(async(req,res)=>{const q=await adminDb(req,c=>c.query('SELECT d.id,d.business_id,COALESCE(b.name,$$No business yet$$) AS business_name,d.provider_trx,d.token,d.gross_amount,d.fee,d.credited_amount,d.created_at FROM deposits d JOIN businesses b ON b.id=d.business_id ORDER BY d.created_at DESC LIMIT 200'));res.json({deposits:q.rows});}));
