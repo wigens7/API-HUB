@@ -864,7 +864,7 @@ admin.post('/finance/adjust-balance', asyncRoute(async (req,res) => {
  }
  res.status(out.status).json(out.body);
 }));
-admin.get('/deposits', asyncRoute(async(req,res)=>{const q=await adminDb(req,c=>c.query('SELECT d.id,d.business_id,COALESCE(b.name,$$No business yet$$) AS business_name,d.provider_trx,d.token,d.gross_amount,d.fee,d.credited_amount,d.created_at FROM deposits d JOIN businesses b ON b.id=d.business_id ORDER BY d.created_at DESC LIMIT 200'));res.json({deposits:q.rows});}));
+admin.get('/deposits', asyncRoute(async(req,res)=>{const q=await adminDb(req,c=>c.query('SELECT d.id,d.business_id,COALESCE(b.name,$$No business yet$$) AS business_name,d.provider_trx,d.token,d.gross_amount,d.fee,d.credited_amount,d.created_at FROM deposits d JOIN businesses b ON b.id=d.business_id ORDER BY d.created_at DESC LIMIT 200'));const tot=await adminDb(req,c=>c.query('SELECT COALESCE(SUM(fee),0)::text AS fees,COALESCE(SUM(gross_amount),0)::text AS gross,COUNT(*)::int AS n FROM deposits'));res.json({deposits:q.rows,totals:tot.rows[0],fee_address:process.env.TRON_FEE_ADDRESS||null});}));
 admin.get('/card-operations', asyncRoute(async(req,res)=>{const q=await adminDb(req,c=>c.query('SELECT o.id,o.business_id,COALESCE(b.name,$$No business yet$$) AS business_name,o.op_type,o.status,o.amount,o.card_id,o.error,o.created_at,o.updated_at FROM card_operations o JOIN businesses b ON b.id=o.business_id ORDER BY o.created_at DESC LIMIT 200'));res.json({operations:q.rows});}));
 admin.patch('/card-operations/:id', asyncRoute(async(req,res)=>{
  if(!UUID_RE.test(req.params.id))return res.status(404).json({error:'Operation not found.'});
