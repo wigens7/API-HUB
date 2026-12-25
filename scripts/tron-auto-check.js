@@ -41,6 +41,9 @@ global.fetch = async (url, opts) => {
   const tx = () => crypto.randomBytes(32).toString('hex');
   const xfer = (to, id, units, over = {}) => ({ transaction_id: id, from: 'TSenderXXXXXXXXXXXXXXXXXXXXXXXXXXX', to, type: 'Transfer', value: String(units), block_timestamp: Date.now(), token_info: { address: USDT, decimals: 6, symbol: 'USDT' }, ...over });
 
+  const good = process.env.TRON_XPUB;
+  for (const bad of ['xpub', 'meadow tuition gesture harvest educate armed bacon noble kingdom jungle short injury', 'xprv' + 'a'.repeat(107)]) { process.env.TRON_XPUB = bad; assert.equal(Tron.enabled(), false); }
+  process.env.TRON_XPUB = ' ' + good + ' \n'; assert.equal(Tron.enabled(), true); process.env.TRON_XPUB = good; pass('only a well-formed xpub enables automatic mode; words, a private key or a stub keep the manual flow');
   const a = await account(), b = await account();
   assert.equal((await call(null, 'POST', '/api/wallet/deposit-address', {})).status, 401); pass('anonymous address request is blocked');
   let r = await call(a, 'POST', '/api/wallet/deposit-address', { token: 'USDT', chain: 'trc20' });
