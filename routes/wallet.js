@@ -24,6 +24,11 @@ module.exports = function registerWallet(router, bizOf, { auditEvent }, prefix =
   await auditEvent(pool, { businessId: bizOf(req) }, 'wallet.deposit_address', { token: out.token, chain: out.chain }, req.ip).catch(() => {});
   res.json({ deposit_address: out, notice: 'Send only the specified token on the specified network. Deposits are credited after network confirmation.' });
  }));
+ router.post(prefix + '/verify-deposit', asyncRoute(async (req, res) => {
+  const out = await F.verifyDeposit(bizOf(req), req.body.txid);
+  await auditEvent(pool, { businessId: bizOf(req) }, 'wallet.verify_deposit', { result: out.status }, req.ip).catch(() => {});
+  res.json(out);
+ }));
  router.post(prefix + '/sync', asyncRoute(async (req, res) => {
   try { res.json(await F.reconcileDeposits(bizOf(req))); }
   catch (e) { if (e.status) throw e; throw e; }
