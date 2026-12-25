@@ -1,6 +1,7 @@
 // Wallet routes shared by the partner API (/v1/wallet/*) and the dashboard API (/api/wallet/*).
 const { scoped, pool } = require('../lib/db');
 const F = require('../lib/finance');
+const T = require('../lib/tron');
 const asyncRoute = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 const clean = v => (typeof v === 'string' && v.trim() && v.trim().length <= 120 ? v.trim() : undefined);
 
@@ -15,14 +16,15 @@ module.exports = function registerWallet(router, bizOf, { auditEvent }, prefix =
   res.json({ ledger: q.rows });
  }));
  router.get(prefix + '/deposits', asyncRoute(async (req, res) => {
-  const q = await db(req, c => c.query('SELECT id,token,gross_amount,fee,credited_amount,created_at FROM deposits WHERE business_id=$1 ORDER BY created_at DESC LIMIT 200', [bizOf(req)]));
-  const a = await db(req, c => c.query('SELECT token,chain,address,memo FROM deposit_addresses WHERE business_id=$1', [bizOf(req)]));
-  res.json({ deposits: q.rows, addresses: a.rows });
+  const q = await db(req, c => c.query('SELECT id,token,gross_amount,credited_amount,created_at FROM deposits WHERE business_id=$1 ORDER BY created_at DESC LIMIT 200', [bizOf(req)]));
+  const a = await db(req, c => c.query('SELECT address,created_at FROM sender_addresses WHERE business_id=$1 ORDER BY created_at', [bizOf(req)]));
+  res.json({ deposits: q.rows, deposit_address: T.depositAddress() || null, network: 'TRON (TRC20)', token: 'USDT', sender_addresses: a.rows });
  }));
- router.post(prefix + '/deposit-address', asyncRoute(async (req, res) => {
-  const out = await F.getDepositAddress(bizOf(req), { token: req.body.token || 'USDT', chain: req.body.chain || 'tron', profile: { phone: clean(req.body.phone), country: clean(req.body.country), state: clean(req.body.state), city: clean(req.body.city), address: clean(req.body.address) } });
-  await auditEvent(pool, { businessId: bizOf(req) }, 'wallet.deposit_address', { token: out.token, chain: out.chain }, req.ip).catch(() => {});
-  res.json({ deposit_address: out, notice: 'Send only the specified token on the specified network. Deposits are credited after network confirmation.' });
+ router.post(prefix + '/sender-addresses', asyncRoute(async (req, res) => {
+  const address = typeof req.body.address === 'string' ? req.body.address.trim() : '';
+  await F.addSenderAddress(bizOf(req), address);
+  await auditEvent(pool, { businessId: bizOf(req) }, 'wallet.sender_address', { address }, req.ip).catch(() => {});
+  res.status(201).json({ address });
  }));
  router.post(prefix + '/verify-deposit', asyncRoute(async (req, res) => {
   const out = await F.verifyDeposit(bizOf(req), req.body.txid);
