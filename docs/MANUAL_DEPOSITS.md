@@ -82,17 +82,14 @@ authenticated administrator, including the existing OTP session requirement.
 
 ## Rollout and existing provider paths
 
-- `DEPOSIT_MODE` defaults to manual unless explicitly set to `provider`.
-- Manual mode replaces provider address generation on dashboard **and** partner
-  wallet APIs, and hides legacy provider addresses from the deposit view.
-- In manual mode, legacy provider-history reconciliation, sync, scheduled jobs
-  and deposit webhooks cannot automatically credit wallets.
-- Historical receipts/ledger balances are preserved. Warn customers to use the
-  new displayed wallets; previously sent/pending transfers to old provider
-  addresses need a separate administrator migration/review process.
-- The explicit `DEPOSIT_MODE=provider` setting exists for an operator-controlled
-  legacy rollback and isolated legacy regression tests. It restores automatic
-  provider reconciliation and is **not** the requested production manual mode.
+- Manual TXID review is the only deposit mode. The ZiiroPay sub-account system
+  (provider addresses, history reconciliation, `/wallet/sync`, `coin.received`
+  webhooks) has been removed, and `DEPOSIT_MODE` is no longer read.
+- Transfers are verified on-chain through TronGrid (`TRONGRID_API_KEY`) and BSC.
+- Historical receipts/ledger balances are preserved. The old `provider_accounts`
+  and `deposit_addresses` tables are kept as read-only history and are unused.
+- Previously sent/pending transfers to old provider addresses need a separate
+  administrator review.
 - Manually crediting the app's USD ledger does not automatically replenish the
   card issuer's liquidity. Issuer funding/configuration remains a separate task.
 - Startup creates the two manual tables and widens historical deposit

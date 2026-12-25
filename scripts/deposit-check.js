@@ -1,4 +1,4 @@
-// Dashboard metrics and mocked deposit-generation integration checks.
+// Dashboard metrics and deposit-instruction integration checks.
 // Use only a disposable local database; no external provider is contacted.
 const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
@@ -6,17 +6,10 @@ const target=new URL(process.env.TEST_DATABASE_URL||'postgresql://localhost/miss
 if(!['localhost','127.0.0.1'].includes(target.hostname)||!target.pathname.endsWith('_deposit_test'))throw Error('Set TEST_DATABASE_URL to a disposable local *_deposit_test database.');
 process.env.DATABASE_URL=target.href;process.env.JWT_SECRET=crypto.randomBytes(48).toString('hex');
 process.env.ZIIROPAY_MODE='sandbox';
-// Preserve provider-path regression coverage; manual deposits have a separate enabled-mode suite.
-process.env.DEPOSIT_MODE='provider';
 delete process.env.ADMIN_EMAIL;delete process.env.ADMIN_PASSWORD;
 const jwt=require('jsonwebtoken');
 const {app,initDb,pool}=require('../server');
 const {monthWindow}=require('../lib/deposit-overview');
-const {P}=require('../lib/provider');
-const subAccounts=[],generated=[];
-P.availCoins=async()=>({data:{USDT:['tron']}});
-P.createSubAccount=async fields=>{subAccounts.push({...fields});return {data:{sub_id:'deposit-fixture-'+subAccounts.length}};};
-P.generateCoin=async(sub,token,chain)=>{generated.push({sub,token,chain});return {data:{address:'Tfixture-'+sub}};};
 let server,passes=0;const ids=[];
 const pass=name=>{passes++;console.log('PASS '+name);};
 async function account(){
@@ -75,25 +68,14 @@ async function run(){
  r=await get(a);assert.equal(r.data.subscription.active,true);assert.equal(r.data.subscription.name,'Growth');assert.equal(r.data.subscription.monthlyPrice,'50.00');pass('active plan card uses its actual catalogue price');
  await pool.query("UPDATE subscriptions SET period_end=NOW()-INTERVAL '1 second' WHERE business_id=$1",[a.id]);
  assert.equal((await get(a)).data.subscription.active,false);pass('expired subscription is not advertised as active');
- assert.equal((await post(null)).status,401);assert.equal(subAccounts.length,0);pass('anonymous address generation is blocked');
- await pool.query("UPDATE businesses SET mobile_number='+50934123456',country='HT',state_region='Ouest',city='Port-au-Prince',residential_address='Fixture street' WHERE id=$1",[a.id]);
- await pool.query("UPDATE businesses SET mobile_number='+33612345678',country='FR',state_region='Ile-de-France',city='Paris',residential_address='Other fixture street' WHERE id=$1",[b.id]);
- r=await post(a,{businessId:b.id,phone:'override',country:'US',state:'override',city:'override',address:'override',profile:{phone:'nested override'}});
- assert.equal(r.status,200);assert.equal(subAccounts.length,1);
- assert.deepEqual(subAccounts[0],{firstname:'Deposit',lastname:'fixture',email:a.id+'@example.test',phone:'50934123456',country:'HT',state:'Ouest',city:'Port-au-Prince',address:'Fixture street'});
- pass('deposit creation reuses saved registration and ignores body profile or business overrides');
- assert.equal(JSON.stringify(r.data).includes('50934123456'),false);assert.equal((await get(a)).data.balance.amount,'115.00');pass('address creation returns no saved personal data and does not debit the wallet');
- const firstAddress=r.data.deposit_address.address;
- const stored=(await pool.query('SELECT phone,country,state,city,address FROM provider_accounts WHERE business_id=$1',[a.id])).rows[0];
- assert.deepEqual(stored,{phone:'50934123456',country:'HT',state:'Ouest',city:'Port-au-Prince',address:'Fixture street'});pass('provider account records the reused registration fields');
- r=await post(b);assert.equal(r.status,200);assert.equal(subAccounts[1].country,'FR');assert.equal(subAccounts[1].phone,'33612345678');assert.notEqual(r.data.deposit_address.address,firstAddress);pass('a second business uses only its own saved profile and provider account');
- const subCount=subAccounts.length;r=await post(c,{phone:'50934123456',country:'HT',state:'Ouest',city:'Port-au-Prince'});assert.equal(r.status,400);assert.match(r.data.error,/saved registration profile is incomplete.*support/i);assert.equal(subAccounts.length,subCount);pass('incomplete saved profiles stop safely instead of accepting repeated dashboard fields');
- await pool.query("UPDATE businesses SET mobile_number=NULL,country=NULL,state_region=NULL,city=NULL,residential_address=NULL WHERE id=$1",[a.id]);
- r=await post(a);assert.equal(r.status,200);assert.equal(r.data.deposit_address.address,firstAddress);assert.equal(subAccounts.length,subCount);assert.equal(generated.length,2);pass('an existing address is reused without requesting registration details or calling the provider again');
- await pool.query("INSERT INTO provider_accounts(business_id,provider_sub_id) VALUES($1,'legacy-deposit-fixture')",[c.id]);
- r=await post(c);assert.equal(r.status,200);assert.equal(subAccounts.length,subCount);assert.equal(generated.length,3);pass('legacy provider accounts can generate an address without asking for personal details again');
+ assert.equal((await post(null)).status,401);pass('anonymous deposit instructions are blocked');
+ r=await post(a,{businessId:b.id,phone:'override',country:'US'});
+ assert.equal(r.status,200);assert.equal(r.data.deposit_address.mode,'manual');assert.equal(r.data.deposit_address.approvalRequired,true);assert.equal(JSON.stringify(r.data).toLowerCase().includes('provider'),false);pass('deposit instructions come from the platform address and ignore body overrides');
+ assert.equal((await get(a)).data.balance.amount,'115.00');pass('requesting instructions does not change the wallet');
+ assert.equal((await pool.query('SELECT COUNT(*)::int n FROM provider_accounts WHERE business_id=$1',[a.id])).rows[0].n,0);pass('no provider sub-account is created');
+ const again=await post(a);assert.equal(again.data.deposit_address.intentId,r.data.deposit_address.intentId);pass('an open deposit intent is reused');
  await pool.query("UPDATE businesses SET status='suspended' WHERE id=$1",[a.id]);assert.equal((await get(a)).status,403);pass('suspended account cannot read the deposit dashboard');
- assert.equal((await post(a)).status,403);assert.equal(generated.length,3);pass('suspended accounts cannot generate or retrieve deposit addresses');
+ assert.equal((await post(a)).status,403);pass('suspended accounts cannot generate deposit instructions');
  const leap=monthWindow(new Date('2028-02-29T23:59:59Z'));assert.equal(leap.start.toISOString(),'2028-02-01T00:00:00.000Z');assert.equal(leap.end.toISOString(),'2028-03-01T00:00:00.000Z');pass('calendar window handles leap years');
  console.log('Deposit integration checks passed: '+passes);
 }
