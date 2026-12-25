@@ -65,7 +65,7 @@ async function renderAutoDeposit(){
  const data=await api('/api/wallet/deposit-address',{method:'POST',body:JSON.stringify({token:'USDT',chain:'trc20'})});
  if(version!==depositGeneration)return;
  const address=data.deposit_address;activeDepositIntent=address;
- $('#addrBox').innerHTML='<p><b>USDT · TRC20 (TRON)</b></p><code>'+esc(address.address)+'</code><p><button type="button" class="btn small secondary" data-copy-deposit-address>Copy address</button></p><p class="muted">Send only USDT on TRC20. Minimum '+esc(address.min_deposit||'1')+' USDT. Credit appears after the network confirms the transfer, usually within a few minutes. Other tokens or networks cannot be recovered.</p>';
+ $('#addrBox').innerHTML='<p><b>USDT · TRC20 (TRON)</b></p><code>'+esc(address.address)+'</code><p><button type="button" class="btn small secondary" data-copy-deposit-address>Copy address</button></p><p class="muted">Send only USDT on TRC20. A flat fee of '+esc(address.fee||'0.00')+' USDT is deducted from each deposit. Minimum deposit '+esc(address.min_deposit||'1')+' USDT. Credit appears after the network confirms the transfer, usually within a few minutes. Other tokens or networks cannot be recovered.</p>';
 }
 function closeDepositFunding(){
  clearManualDeposit();
