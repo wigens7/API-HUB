@@ -29,11 +29,7 @@ module.exports = function webhookHandler() {
   const evId = ins.rows[0].id;
   let outcome = 'ignored', businessId = null, error = null;
   try {
-   if (event.startsWith('coin.received')) {
-    const addr = data.address ? String(data.address) : null;
-    const q = addr ? await pool.query('SELECT business_id FROM deposit_addresses WHERE address=$1', [addr]) : { rowCount: 0 };
-    if (q.rowCount) { businessId = q.rows[0].business_id; const r = await F.reconcileDeposits(businessId); outcome = `reconciled:${r.credited}`; } else outcome = 'unmatched';
-   } else if (event.startsWith('virtualcard.')) {
+   if (event.startsWith('virtualcard.')) {
     const cardId = data.cardId || data.card_id;
     const q = cardId ? await pool.query('SELECT id,business_id,provider_card_id FROM cards WHERE provider_card_id=$1', [String(cardId)]) : { rowCount: 0 };
     if (!q.rowCount) outcome = 'unmatched';

@@ -230,7 +230,7 @@ The current webhook receiver is disabled unless `ZIIROPAY_WEBHOOK_SECRET` is set
 
 ZYTRELIX is the only customer-facing platform; the card issuer is a server-side detail and its identifiers and credentials are never returned by any API.
 
-Flow: business registers and creates an API key, then `POST /v1/customers`, `POST /v1/customers/:id/kyc`, `GET /v1/customers/:id/kyc` (synced from the provider), `POST /v1/wallet/deposit-address` (USDT), deposits credit the wallet only after the provider's history confirms them, then `POST /v1/cards`, `/fund`, `/withdraw`, `/freeze`, `/activate`, `GET /v1/cards/:id`, `/history`.
+Flow: business registers and creates an API key, then `POST /v1/customers`, `POST /v1/customers/:id/kyc`, `GET /v1/customers/:id/kyc` (synced from the provider), `POST /v1/wallet/deposit-address` (USDT, TRC20 or BEP20) then `POST /v1/wallet/deposit-requests` with the TXID; an administrator approves after on-chain verification (TronGrid) and only then is the wallet credited, then `POST /v1/cards`, `/fund`, `/withdraw`, `/freeze`, `/activate`, `GET /v1/cards/:id`, `/history`.
 
 - Card creation, funding and withdrawal require an `Idempotency-Key` header. Same key and body replays the stored result; a timeout leaves the operation `unknown` with funds held until the reconciler or an admin resolves it.
 - Webhooks: register `https://<domain>/api/webhooks/ziiropay/<ZIIROPAY_WEBHOOK_SECRET>`. Payloads are never trusted for money: they only trigger re-verification.

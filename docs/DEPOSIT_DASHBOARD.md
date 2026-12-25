@@ -34,7 +34,7 @@ provider or generate an address. Responses use `Cache-Control: no-store`.
 - The subscription card uses the active plan and server-owned monthly price,
   not a hardcoded “No Plan” placeholder for subscribed accounts.
 
-The original deposit-address and history tools remain behind **Add funds**.
+Deposit instructions and TXID submission live behind **Add funds**.
 Opening this dialog makes read-only requests; address generation still requires
 an explicit click on **Get deposit address**. The dashboard no longer asks for
 phone, country, state, city or address again. The backend retrieves those fields
