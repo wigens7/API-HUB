@@ -1,3 +1,5 @@
+> When `TRON_XPUB` is set, deposits are automatic instead (see AUTO_TRC20_DEPOSITS.md) and this manual flow is disabled.
+
 # Administrator-approved USDT deposits
 
 Manual deposits are the default. No production settings, chain transfers or

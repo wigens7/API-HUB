@@ -901,5 +901,5 @@ app.all(['/api/*', '/v1/*'], (_req, res) => res.status(404).json({ error: 'Not f
 app.use((req, res) => res.status(404).type('text').send('Not found'));
 app.use((err,req,res,_next)=>{console.error('Request failed:',err.message);if(res.headersSent)return;const extra={};if(err.status)for(const k of ['missing','balance','supported','operation_id'])if(err[k]!==undefined)extra[k]=err[k];res.status(err.status||500).json({error:err.status?err.message:'Internal server error.',...extra});});
 
-if (require.main === module) initDb().then(()=>{F.startReconciler();S.startRenewals();OutboundWebhooks.start();return app.listen(PORT,()=>console.log(`Zytrelix API Hub listening on ${PORT}; provider mode=${PROVIDER_MODE}`))}).catch(err=>{console.error('Startup failed:',err);process.exit(1);});
+if (require.main === module) initDb().then(()=>{F.startReconciler();require('./lib/tron-auto').start();S.startRenewals();OutboundWebhooks.start();return app.listen(PORT,()=>console.log(`Zytrelix API Hub listening on ${PORT}; provider mode=${PROVIDER_MODE}`))}).catch(err=>{console.error('Startup failed:',err);process.exit(1);});
 module.exports = { app, initDb, pool };

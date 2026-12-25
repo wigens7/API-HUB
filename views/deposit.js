@@ -55,12 +55,25 @@ async function generateManualDepositAddress(event){
  }catch(error){if(version!==depositGeneration)return;$('#addrBox').textContent='';$('#depositFundingError').textContent=error.message;$('#depositFundingError').classList.remove('hidden');}
  finally{if(version===depositGeneration){button.disabled=false;button.textContent='Generate address';$('#depositNetwork').disabled=false;}}
 }
+async function renderAutoDeposit(){
+ $('#addrForm').classList.add('hidden');$('#manualTxForm').classList.add('hidden');
+ const panel=$('#manualDepositRows').closest('article');if(panel)panel.classList.add('hidden');
+ $('#depositFundingIntro').textContent='Send USDT on the TRON network (TRC20) to your personal address below. Your wallet is credited automatically once the network confirms the transfer. No TXID and no approval needed.';
+ $('#addrHelp').textContent='This address belongs to your account.';const ah=$('#addrHelp').parentElement.querySelector('h3');if(ah)ah.textContent='Your USDT deposit address';
+ if($('#depositFundingModal').classList.contains('hidden')||(activeDepositIntent&&activeDepositIntent.mode==='auto'&&$('#addrBox').textContent))return;
+ const version=depositGeneration;
+ const data=await api('/api/wallet/deposit-address',{method:'POST',body:JSON.stringify({token:'USDT',chain:'trc20'})});
+ if(version!==depositGeneration)return;
+ const address=data.deposit_address;activeDepositIntent=address;
+ $('#addrBox').innerHTML='<p><b>USDT · TRC20 (TRON)</b></p><code>'+esc(address.address)+'</code><p><button type="button" class="btn small secondary" data-copy-deposit-address>Copy address</button></p><p class="muted">Send only USDT on TRC20. Minimum '+esc(address.min_deposit||'1')+' USDT. Credit appears after the network confirms the transfer, usually within a few minutes. Other tokens or networks cannot be recovered.</p>';
+}
 function closeDepositFunding(){
  clearManualDeposit();
  $('#depositFundingModal').classList.add('hidden');
  if(depositFundingOpener)depositFundingOpener.focus();
 }
 function initDepositUI(){
+ setInterval(()=>{if(!$('#depositFundingModal').classList.contains('hidden')&&activeDepositIntent&&activeDepositIntent.mode==='auto')loadDepositOverview().catch(()=>{});},20000);
  $('#depositNetwork').addEventListener('change',clearManualDeposit);
  $('#addrBox').addEventListener('click',event=>{if(event.target.closest('[data-copy-deposit-address]')&&activeDepositIntent){if(!navigator.clipboard?.writeText){toast('Select the address to copy it.');return;}navigator.clipboard.writeText(activeDepositIntent.address).then(()=>toast('Address copied.')).catch(()=>toast('Select the address to copy it.'));}});
  $('#manualTxForm').addEventListener('submit',async event=>{

@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "check": "node --check server.js && node --check lib/subscriptions.js && node --check lib/schema.js && node --check lib/finance.js && node --check public/auth.js && node --check views/dashboard.js && node --check views/subscription.js && node --check views/admin.js && node --check scripts/security-check.js && node --check scripts/finance-check.js && node --check scripts/subscription-check.js && node --check scripts/subscription-ui-check.js && npm run check:deposit && npm run check:otp && npm run check:manual && npm run check:settings",
+    "check": "node --check server.js && node --check lib/subscriptions.js && node --check lib/schema.js && node --check lib/finance.js && node --check public/auth.js && node --check views/dashboard.js && node --check views/subscription.js && node --check views/admin.js && node --check scripts/security-check.js && node --check scripts/finance-check.js && node --check scripts/subscription-check.js && node --check scripts/subscription-ui-check.js && npm run check:deposit && npm run check:otp && npm run check:manual && node --check lib/tron-auto.js && node --check scripts/tron-auto-check.js && npm run check:settings",
     "test:subscription": "node scripts/subscription-check.js",
     "test:subscription-ui": "node scripts/subscription-ui-check.js",
     "check:deposit": "node --check lib/deposit-overview.js && node --check views/deposit.js && node --check scripts/deposit-check.js && node --check scripts/deposit-ui-check.js",
@@ -22,7 +22,8 @@
     "test:manual-ui": "node scripts/manual-deposit-ui-check.js",
     "check:settings": "node --check lib/account-settings.js && node --check lib/outbound-webhooks.js && node --check views/settings.js && node --check public/common.js && node --check scripts/settings-check.js && node --check scripts/settings-ui-check.js",
     "test:settings": "node scripts/settings-check.js",
-    "test:settings-ui": "node scripts/settings-ui-check.js"
+    "test:settings-ui": "node scripts/settings-ui-check.js",
+    "test:tron": "node scripts/tron-auto-check.js"
   },
   "engines": {
     "node": ">=20"
@@ -31,15 +32,19 @@
     "jsdom": "^26.1.0"
   },
   "dependencies": {
+    "@noble/curves": "^2.5.2",
+    "@noble/hashes": "^2.5.1",
+    "@scure/bip32": "^2.5.0",
+    "@scure/bip39": "^2.5.0",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.0.0",
+    "i18n-iso-countries": "^7.14.0",
     "jsonwebtoken": "^9.0.2",
-    "pg": "^8.13.1",
     "libphonenumber-js": "^1.13.17",
-    "i18n-iso-countries": "^7.14.0"
+    "pg": "^8.13.1"
   }
 }
