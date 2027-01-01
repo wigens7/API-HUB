@@ -6,14 +6,16 @@ const target = new URL(process.env.TEST_DATABASE_URL || 'postgresql://localhost/
 if (!['localhost', '127.0.0.1'].includes(target.hostname) || !target.pathname.endsWith('_tron_test')) throw Error('Set TEST_DATABASE_URL to a disposable local *_tron_test database.');
 process.env.DATABASE_URL = target.href; process.env.JWT_SECRET = crypto.randomBytes(48).toString('hex');
 process.env.TRONGRID_BASE_URL = 'http://trongrid.test'; process.env.TRONGRID_API_KEY = 'test-key'; process.env.ZIIROPAY_MODE = 'sandbox'; process.env.TRON_DEPOSIT_FEE = '2';
-delete process.env.ADMIN_EMAIL; delete process.env.ADMIN_PASSWORD;
+process.env.TELEGRAM_BOT_TOKEN = 'x'; process.env.TELEGRAM_CHAT_ID = '1'; delete process.env.ADMIN_EMAIL; delete process.env.ADMIN_PASSWORD;
 const jwt = require('jsonwebtoken');
 let server, passes = 0; const ids = [];
 const pass = n => { passes++; console.log('PASS ' + n); };
 const USDT = 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t';
 let chain = []; const calls = []; let failGrid = false;
 const realFetch = global.fetch;
+const tg = [];
 global.fetch = async (url, opts) => {
+  if (String(url).startsWith('https://api.telegram.org/')) { tg.push(JSON.parse(opts.body).text); return { ok: true, status: 200 }; }
   if (!String(url).startsWith('http://trongrid.test')) return realFetch(url, opts);
   calls.push({ url: String(url), headers: opts?.headers });
   if (failGrid) return { ok: false, status: 500, json: async () => ({}) };
@@ -68,6 +70,10 @@ global.fetch = async (url, opts) => {
   assert.equal(Number(frow.gross_amount), 25.5); assert.equal(Number(frow.fee), 2); assert.equal(Number(frow.credited_amount), 23.5); pass('25.5 USDT received: 2 fee recorded, 23.5 credited');
   const tSmall = tx(), tEq = tx(); chain.push(xfer(addrA, tSmall, 1_500_000), xfer(addrA, tEq, 2_000_000)); await pool.query("UPDATE tron_deposit_addresses SET last_scanned_at=NOW()-INTERVAL '1 hour'"); await Tron.scanAll();
   assert.equal(await balance(a), '23.50'); assert.equal((await pool.query("SELECT COUNT(*)::int n FROM deposits WHERE provider_trx IN ($1,$2)", ['trc20:' + tSmall, 'trc20:' + tEq])).rows[0].n, 0); pass('a deposit that is not larger than the fee is not credited');
+  await new Promise(r => setTimeout(r, 100));
+  assert.ok(tg.some(m => m.includes('New deposit address generated') && m.includes(addrA)), 'address notification');
+  const dm = tg.find(m => m.includes('USDT deposit received') && m.includes(t1)); assert.ok(dm && dm.includes(addrA) && dm.includes('Fee: 2.00 USDT') && dm.includes('Credited: 23.50 USD') && dm.includes('Received: 25.5 USDT'), 'deposit notification: ' + dm);
+  pass('admin gets Telegram messages for the new address and for the deposit, with address, fee and credit');
   const t2 = tx(); chain.push(xfer(addrA, t2, 4_000_000)); await pool.query("UPDATE tron_deposit_addresses SET last_scanned_at=NOW()-INTERVAL '1 hour'"); await Tron.scanAll();
   assert.equal(await balance(a), '25.50'); pass('a later deposit is credited on the next scan');
   const dep = (await call(a, 'GET', '/api/wallet/deposits')).data.deposits; assert.equal(dep.length, 2); assert.ok(dep.every(d => Number(d.fee) === 2)); pass('deposits are listed with the flat 2 USDT fee');

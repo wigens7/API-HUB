@@ -31,3 +31,7 @@ Every automatic deposit carries a flat fee of `TRON_DEPOSIT_FEE` USDT (default `
 The server holds no private keys, so the fee is accounted, not moved. The USDT stays on each business address. The admin Finance page shows the total of collected fees. When you sweep addresses offline with your 12 words, send the fee total to your own address. Set `TRON_FEE_ADDRESS` only to display that address in the admin Finance page.
 
 Deposits credited before the fee was enabled are not changed.
+
+## Admin notifications and address list
+
+With `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` set, the admin chat gets a message when a business is given its deposit address (business, email, address, number) and another when a deposit is credited (address, number, received, fee, credited, TXID). The admin Finance page lists every client deposit address with its number, so you know which number to use in the sweep page.
