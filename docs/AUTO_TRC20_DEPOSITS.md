@@ -23,3 +23,15 @@ Without `TRON_XPUB` the previous manual TXID review flow stays active.
 Deposits sit on the per-user addresses. Use the recovery phrase in a TRON wallet that supports multiple derived addresses
 (or a sweep script run offline) to gather them. Each address needs a little TRX for the transfer fee.
 `GET /api/wallet/deposits` lists credited deposits.
+
+## Deposit fee
+
+Every automatic deposit carries a flat fee of `TRON_DEPOSIT_FEE` USDT (default `2`, `0` turns it off). A 25.50 USDT transfer credits 23.50 USD; the `deposits` row stores gross 25.50, fee 2.00, credited 23.50. A transfer that is not larger than the fee is not credited. The minimum shown to users is `max(TRON_MIN_DEPOSIT, fee + 0.01)`.
+
+The server holds no private keys, so the fee is accounted, not moved. The USDT stays on each business address. The admin Finance page shows the total of collected fees. When you sweep addresses offline with your 12 words, send the fee total to your own address. Set `TRON_FEE_ADDRESS` only to display that address in the admin Finance page.
+
+Deposits credited before the fee was enabled are not changed.
+
+## Admin notifications and address list
+
+With `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` set, the admin chat gets a message when a business is given its deposit address (business, email, address, number) and another when a deposit is credited (address, number, received, fee, credited, TXID). The admin Finance page lists every client deposit address with its number, so you know which number to use in the sweep page.
